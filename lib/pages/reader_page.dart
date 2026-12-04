@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,10 +10,26 @@ import '../offline/offline_store.dart';
 import '../theme/copy_theme.dart';
 import '../widgets/mwb_image.dart';
 
-/// 竖屏条漫阅读器：整话图片竖向滚动 + 上下话切换。
+/// 阅读器里的一条内容：一页图，或两话之间的「下一话」分隔。
+class _Entry {
+  const _Entry.page(this.chapterIndex, this.pageIndex, this.url)
+    : divider = false;
+  const _Entry.divider(this.chapterIndex)
+    : pageIndex = 0,
+      url = '',
+      divider = true;
+
+  final int chapterIndex;
+  final int pageIndex;
+  final String url;
+  final bool divider;
+}
+
+/// 竖屏条漫阅读器：整话图片竖向滚动，滚到底自动续接下一话。
 ///
 /// 缓存过的话直接读本地文件，没网也能看。
-/// 上下两条栏默认贴边显示，往下阅读时自动收起，轻点画面可随时唤出/隐藏。
+/// 上下两条栏贴边显示、阅读时自动收起，轻点画面可唤出；
+/// 左下角阅读进度始终可见，即使上下栏收起也不消失。
 class ReaderPage extends StatefulWidget {
   const ReaderPage({
     super.key,
@@ -48,21 +65,30 @@ class ReaderPage extends StatefulWidget {
 
 class _ReaderPageState extends State<ReaderPage> {
   final _scroll = ScrollController();
-  late int _index = widget.index;
-  List<String> _pages = const [];
+  final List<_Entry> _entries = <_Entry>[];
+  final Map<int, GlobalKey> _dividerKeys = <int, GlobalKey>{};
+
+  int _startIndex = 0;
+  int _lastLoaded = 0;
+  int _index = 0;
   bool _loading = true;
-  Object? _error;
-  bool _fromCache = false;
+  bool _loadingNext = false;
   bool _barsVisible = true;
+  String _error = '';
   double _progress = 0;
   double _lastPixels = 0;
+  int _loadToken = 0;
+
+  /// 每一话在整条列表里的起始像素位置（靠分隔条的全局坐标测出来），
+  /// 用它可以算出「当前这一话」的阅读进度，而不是整条列表的进度。
+  final Map<int, double> _chapterStarts = <int, double>{};
 
   @override
   void initState() {
     super.initState();
     OfflineStore.instance.init();
     _scroll.addListener(_onScroll);
-    _loadChapter();
+    _loadFrom(widget.index);
     // 进入后先给 1.6 秒看标题，再自动收起上下栏
     Timer(const Duration(milliseconds: 1600), () {
       if (mounted && _barsVisible) setState(() => _barsVisible = false);
@@ -75,99 +101,188 @@ class _ReaderPageState extends State<ReaderPage> {
     super.dispose();
   }
 
-  Chapter get _chapter => widget.chapters[_index];
+  Chapter _chapterAt(int i) => widget.chapters[i];
+
+  String get _chapterName {
+    final c = _chapterAt(_index);
+    return c.name.isEmpty ? '第${_index + 1}话' : c.name;
+  }
 
   void _onScroll() {
     if (!_scroll.hasClients) return;
     final pos = _scroll.position;
-    final max = pos.maxScrollExtent;
-    final p = max <= 0 ? 1.0 : (pos.pixels / max).clamp(0.0, 1.0);
-    if ((p - _progress).abs() > 0.01) {
-      setState(() => _progress = p);
-    }
-    // 往下滚 60px 以上自动收起上下栏，避免挡内容
+    // 往下滚 60px 以上自动收起上下栏
     if (pos.pixels > _lastPixels + 60 && _barsVisible) {
       setState(() => _barsVisible = false);
       _lastPixels = pos.pixels;
     } else if (pos.pixels < _lastPixels - 60) {
       _lastPixels = pos.pixels;
     }
+    // 快到底了就把下一话接上来
+    if (pos.maxScrollExtent - pos.pixels < 700 && !_loadingNext) {
+      _appendNext();
+    }
+    _syncCurrentChapter(MediaQuery.of(context).size.height);
+    _updateProgress(pos);
   }
 
-  Future<void> _loadChapter() async {
+  /// 当前这一话的进度：从这一话开头到下一话开头（没加载就用到列表末尾）。
+  void _updateProgress(ScrollPosition pos) {
+    final pixels = pos.pixels;
+    final start = _chapterStarts[_index] ?? 0.0;
+    final end = _chapterStarts[_index + 1] ?? pos.maxScrollExtent;
+    final span = end - start;
+    final p = span <= 1 ? 1.0 : ((pixels - start) / span).clamp(0.0, 1.0);
+    if ((p - _progress).abs() > 0.01) {
+      setState(() => _progress = p);
+    }
+  }
+
+  /// 根据「下一话」分隔条的位置，判断当前正在读第几话。
+  void _syncCurrentChapter(double screenHeight) {
+    var cur = _startIndex;
+    final pixels = _scroll.hasClients ? _scroll.position.pixels : 0.0;
+    for (final e in _dividerKeys.entries) {
+      final ctx = e.value.currentContext;
+      if (ctx == null) continue;
+      final box = ctx.findRenderObject();
+      if (box is! RenderBox) continue;
+      final dy = box.localToGlobal(Offset.zero).dy;
+      _chapterStarts[e.key] = pixels + dy;
+      if (dy <= screenHeight * 0.55) cur = math.max(cur, e.key);
+    }
+    if (cur != _index) {
+      setState(() {
+        _index = cur;
+        _progress = 0;
+      });
+      unawaited(ReaderPage.saveProgress(widget.comic.id, _chapterAt(cur).uuid));
+    }
+  }
+
+  Future<List<String>> _fetchPages(int i) async {
+    final chapter = _chapterAt(i);
+    final local = await OfflineStore.instance.localPages(
+      widget.comic.id,
+      chapter.uuid,
+    );
+    if (local != null && local.isNotEmpty) return local;
+    final detail = await MwbApi.instance.chapterRetry(
+      widget.comic.id,
+      chapter.uuid,
+      comicName: widget.comic.title,
+      chapterName: chapter.name,
+      index: chapter.index,
+    );
+    return detail.contents;
+  }
+
+  Future<void> _loadFrom(int i) async {
+    final token = ++_loadToken;
     setState(() {
       _loading = true;
-      _error = null;
-      _pages = const [];
+      _error = '';
+      _entries.clear();
+      _dividerKeys.clear();
+      _chapterStarts.clear();
+      _startIndex = i;
+      _lastLoaded = i;
+      _index = i;
       _progress = 0;
     });
     if (_scroll.hasClients) _scroll.jumpTo(0);
-    final chapter = _chapter;
     try {
-      final local = await OfflineStore.instance.localPages(
-        widget.comic.id,
-        chapter.uuid,
-      );
-      if (local != null && local.isNotEmpty) {
-        if (!mounted) return;
-        setState(() {
-          _pages = local;
-          _fromCache = true;
-          _loading = false;
-        });
-        _prefetch();
-        unawaited(ReaderPage.saveProgress(widget.comic.id, chapter.uuid));
-        return;
-      }
-      final detail = await MwbApi.instance.chapterRetry(
-        widget.comic.id,
-        chapter.uuid,
-        comicName: widget.comic.title,
-        chapterName: chapter.name,
-        index: chapter.index,
-      );
-      if (!mounted) return;
+      final pages = await _fetchPages(i);
+      if (!mounted || token != _loadToken) return;
       setState(() {
-        _pages = detail.contents;
-        _fromCache = false;
         _loading = false;
+        for (var p = 0; p < pages.length; p++) {
+          _entries.add(_Entry.page(i, p, pages[p]));
+        }
+        if (pages.isEmpty) _error = '这一话没有可用图片';
       });
-      if (_pages.isEmpty) {
-        setState(() => _error = '这一话没有可用图片');
-      } else {
-        unawaited(ReaderPage.saveProgress(widget.comic.id, chapter.uuid));
-        _prefetch();
-      }
+      unawaited(ReaderPage.saveProgress(widget.comic.id, _chapterAt(i).uuid));
+      _prefetchFrom(0);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || token != _loadToken) return;
       setState(() {
         _loading = false;
-        _error = e;
+        _error = '$e';
       });
     }
   }
 
+  /// 把下一话追加到当前列表末尾，中间插一条「下一话」分隔。
+  Future<void> _appendNext() async {
+    if (_loading || _loadingNext) return;
+    if (_lastLoaded >= widget.chapters.length - 1) return;
+    setState(() => _loadingNext = true);
+    final k = _lastLoaded + 1;
+    final start = _startIndex;
+    try {
+      final pages = await _fetchPages(k);
+      // 期间如果切了话，这次结果作废
+      if (!mounted || start != _startIndex) {
+        if (mounted) setState(() => _loadingNext = false);
+        return;
+      }
+      setState(() {
+        _loadingNext = false;
+        _dividerKeys[k] = GlobalKey();
+        _entries.add(_Entry.divider(k));
+        for (var p = 0; p < pages.length; p++) {
+          _entries.add(_Entry.page(k, p, pages[p]));
+        }
+        _lastLoaded = k;
+      });
+      _prefetchFrom(_entries.length - pages.length);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingNext = false);
+    }
+  }
+
   /// 预先解码后面两张，滚动时不会一片白。
-  void _prefetch() {
-    for (var i = 1; i <= 2; i++) {
-      final idx = i;
-      if (idx >= _pages.length) break;
-      final src = _pages[idx];
+  void _prefetchFrom(int start) {
+    for (var i = start + 1; i <= start + 2; i++) {
+      if (i >= _entries.length) break;
+      final entry = _entries[i];
+      if (entry.divider) continue;
+      final src = entry.url;
       if (src.startsWith('/')) continue;
       unawaited(precacheImage(MwbImage(src), context).catchError((_) {}));
     }
   }
 
-  void _go(int delta) {
-    final next = _index + delta;
-    if (next < 0 || next >= widget.chapters.length) return;
-    setState(() => _index = next);
-    _loadChapter();
+  void _prev() {
+    if (_index <= 0) return;
+    _loadFrom(_index - 1);
+  }
+
+  void _next() {
+    final target = _index + 1;
+    if (target >= widget.chapters.length) return;
+    final key = _dividerKeys[target];
+    final ctx = key?.currentContext;
+    if (ctx != null && _scroll.hasClients) {
+      final box = ctx.findRenderObject();
+      if (box is RenderBox) {
+        final topInset = MediaQuery.of(context).padding.top + 52;
+        final dy = box.localToGlobal(Offset.zero).dy - topInset;
+        final pos = _scroll.position;
+        _scroll.animateTo(
+          (pos.pixels + dy + 8).clamp(0.0, pos.maxScrollExtent),
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+        );
+        return;
+      }
+    }
+    _loadFrom(target);
   }
 
   @override
   Widget build(BuildContext context) {
-    final name = _chapter.name.isEmpty ? '第${_index + 1}话' : _chapter.name;
     final top = MediaQuery.of(context).padding.top;
     final bottom = MediaQuery.of(context).padding.bottom;
     return Scaffold(
@@ -179,16 +294,22 @@ class _ReaderPageState extends State<ReaderPage> {
             onTap: () => setState(() => _barsVisible = !_barsVisible),
             child: _content(),
           ),
-          // 顶部栏：收起后整体上移出屏
           AnimatedPositioned(
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOut,
             top: _barsVisible ? 0 : -(top + 62),
             left: 0,
             right: 0,
-            child: _topBar(name, top),
+            child: _topBar(top),
           ),
-          // 底部栏：收起后整体下移出屏
+          // 左下角阅读进度：永远可见
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+            left: 12,
+            bottom: _barsVisible ? bottom + 58 : bottom + 12,
+            child: _progressPill(),
+          ),
           AnimatedPositioned(
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOut,
@@ -208,7 +329,7 @@ class _ReaderPageState extends State<ReaderPage> {
         child: CircularProgressIndicator(color: Colors.white70),
       );
     }
-    if (_error != null) {
+    if (_error.isNotEmpty && _entries.isEmpty) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -223,7 +344,7 @@ class _ReaderPageState extends State<ReaderPage> {
             ),
             const SizedBox(height: 12),
             OutlinedButton(
-              onPressed: _loadChapter,
+              onPressed: () => _loadFrom(_startIndex),
               style: OutlinedButton.styleFrom(
                 foregroundColor: Colors.white,
                 side: const BorderSide(color: Colors.white54),
@@ -239,12 +360,93 @@ class _ReaderPageState extends State<ReaderPage> {
       physics: const BouncingScrollPhysics(
         parent: AlwaysScrollableScrollPhysics(),
       ),
-      itemCount: _pages.length,
-      itemBuilder: (_, i) => _readerImage(_pages[i], i),
+      itemCount: _entries.length + (_hasMoreChapter ? 1 : 0),
+      itemBuilder: (_, i) {
+        if (i >= _entries.length) return _tail();
+        final entry = _entries[i];
+        if (entry.divider) return _divider(entry.chapterIndex);
+        return _readerImage(entry.url, i);
+      },
     );
   }
 
-  Widget _topBar(String name, double top) {
+  bool get _hasMoreChapter => _lastLoaded < widget.chapters.length - 1;
+
+  /// 列表尾部：提示「上滑继续」或加载中。
+  Widget _tail() {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _appendNext,
+      child: Container(
+        height: 72,
+        alignment: Alignment.center,
+        color: Colors.black,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (_loadingNext)
+              const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(
+                  strokeWidth: 1.6,
+                  color: Colors.white38,
+                ),
+              ),
+            if (_loadingNext) const SizedBox(width: 8),
+            Text(
+              _loadingNext ? '正在加载下一话…' : '上滑继续阅读下一话',
+              style: const TextStyle(fontSize: 12, color: Colors.white38),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 两话之间的分隔：写着「下一话」。
+  Widget _divider(int chapterIndex) {
+    final c = _chapterAt(chapterIndex);
+    final name = c.name.isEmpty ? '第${chapterIndex + 1}话' : c.name;
+    return Container(
+      key: _dividerKeys[chapterIndex],
+      margin: const EdgeInsets.symmetric(vertical: 10),
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),
+      color: const Color(0xFF111111),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Divider(color: Colors.white24, thickness: 0.6),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                '下一话',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Colors.white.withValues(alpha: 0.55),
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Divider(color: Colors.white24, thickness: 0.6),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, color: Colors.white70),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _topBar(double top) {
     return Container(
       padding: EdgeInsets.only(top: top),
       color: Colors.black.withValues(alpha: 0.88),
@@ -269,7 +471,7 @@ class _ReaderPageState extends State<ReaderPage> {
                     style: const TextStyle(fontSize: 14, color: Colors.white),
                   ),
                   Text(
-                    name,
+                    _chapterName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 11, color: Colors.white70),
@@ -277,11 +479,6 @@ class _ReaderPageState extends State<ReaderPage> {
                 ],
               ),
             ),
-            if (_fromCache)
-              const Padding(
-                padding: EdgeInsets.only(right: 4),
-                child: Icon(Icons.offline_pin, size: 16, color: Colors.white70),
-              ),
             IconButton(
               onPressed: _showChapters,
               tooltip: '章节列表',
@@ -294,58 +491,60 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
+  Widget _progressPill() {
+    final percent = (_progress * 100).clamp(0, 100).round();
+    return IgnorePointer(
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(8, 5, 8, 6),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '$percent%',
+              style: const TextStyle(
+                fontSize: 11,
+                color: Colors.white70,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(height: 4),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(1.5),
+              child: SizedBox(
+                width: 62,
+                child: LinearProgressIndicator(
+                  value: _progress,
+                  minHeight: 2.5,
+                  backgroundColor: Colors.white24,
+                  valueColor: const AlwaysStoppedAnimation<Color>(
+                    Colors.white70,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _bottomBar(double bottom) {
-    final percent = (_progress * 100).round();
-    final current = _pages.isEmpty ? 0 : (_progress * _pages.length).ceil();
-    final total = _pages.length;
     return Container(
-      padding: EdgeInsets.fromLTRB(14, 0, 8, bottom),
+      padding: EdgeInsets.fromLTRB(14, 0, 14, bottom),
       color: Colors.black.withValues(alpha: 0.88),
       child: SizedBox(
         height: 52,
         child: Row(
+          mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            // 左下角阅读进度
-            SizedBox(
-              width: 78,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    total <= 0 ? '— / —' : '$current/$total',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: Colors.white70,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(1),
-                    child: LinearProgressIndicator(
-                      value: _progress,
-                      minHeight: 2.5,
-                      backgroundColor: Colors.white24,
-                      valueColor: const AlwaysStoppedAnimation<Color>(
-                        Colors.white70,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '$percent%',
-                    style: const TextStyle(fontSize: 9, color: Colors.white38),
-                  ),
-                ],
-              ),
-            ),
-            const Spacer(),
-            _navButton('上一话', _index > 0, () => _go(-1)),
+            _navButton('上一话', _index > 0, _prev),
             const SizedBox(width: 8),
-            _navButton('下一话', _index < widget.chapters.length - 1, () {
-              _go(1);
-            }),
+            _navButton('下一话', _index < widget.chapters.length - 1, _next),
           ],
         ),
       ),
@@ -419,8 +618,7 @@ class _ReaderPageState extends State<ReaderPage> {
                 dense: true,
                 onTap: () {
                   Navigator.of(ctx).pop();
-                  setState(() => _index = i);
-                  _loadChapter();
+                  _loadFrom(i);
                 },
                 title: Text(
                   c.name.isEmpty ? '第${i + 1}话' : c.name,

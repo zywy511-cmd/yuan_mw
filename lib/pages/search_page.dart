@@ -31,7 +31,12 @@ class _SearchPageState extends State<SearchPage> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
+    // 等页面过渡动画走完再弹键盘，否则转场会明显发卡
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future<void>.delayed(const Duration(milliseconds: 320), () {
+        if (mounted) _focus.requestFocus();
+      });
+    });
   }
 
   @override

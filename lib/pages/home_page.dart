@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -5,6 +7,7 @@ import '../api/mwb_api.dart';
 import '../api/mwb_models.dart';
 import '../theme/copy_theme.dart';
 import '../widgets/copy_widgets.dart';
+import '../widgets/copy_route.dart';
 import 'comic_detail_page.dart';
 import 'search_page.dart';
 
@@ -60,7 +63,23 @@ class _HomePageState extends State<HomePage> {
     for (final e in _scrolls.entries) {
       e.value.addListener(() => _onScroll(e.key));
     }
-    _loadTab(0);
+    _bootstrap();
+  }
+
+  /// 冷启动顺序：先出「热门收藏」第一屏，随后另外三页并发加载；
+  /// 每个图片列表再自动补两次（每页 6 条，等于首屏 18 条，不用先下滑）。
+  Future<void> _bootstrap() async {
+    await _loadTab(0);
+    if (!mounted) return;
+    unawaited(_warmUp(0));
+    unawaited(Future.wait([_warmUp(1), _warmUp(3), _loadCategory()]));
+  }
+
+  Future<void> _warmUp(int tab) async {
+    for (var i = 0; i < 2; i++) {
+      if (_hasMore[tab] != true || _loading[tab] == true) break;
+      await _loadTab(tab, more: true);
+    }
   }
 
   @override
@@ -242,20 +261,11 @@ class _HomePageState extends State<HomePage> {
       decoration: const BoxDecoration(gradient: CopyStyle.headerGradient),
       child: Row(
         children: [
-          Text(
-            '漫屋',
-            style: TextStyle(
-              fontSize: 19,
-              fontWeight: FontWeight.w800,
-              color: CopyStyle.titleColor(context),
-              letterSpacing: 1,
-            ),
-          ),
           const Spacer(),
           GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () => Navigator.of(context)
-                .push(MaterialPageRoute(builder: (_) => const SearchPage())),
+            onTap: () =>
+                Navigator.of(context).push(copyFadeRoute(const SearchPage())),
             child: Container(
               height: 32,
               padding: const EdgeInsets.symmetric(horizontal: 12),

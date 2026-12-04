@@ -9,7 +9,7 @@ import '../state/auth.dart';
 import '../theme/copy_theme.dart';
 import '../utils/favorites.dart';
 import '../widgets/copy_widgets.dart';
-import '../widgets/mwb_image.dart';
+import 'comments_page.dart';
 import 'login_page.dart';
 import 'reader_page.dart';
 
@@ -37,12 +37,6 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   bool _showFullIntro = false;
   String _resumeChapterId = '';
 
-  final List<MwbComment> _comments = <MwbComment>[];
-  int _commentPage = 0;
-  int _commentTotal = 0;
-  bool _commentsLoading = false;
-  Object? _commentError;
-
   @override
   void initState() {
     super.initState();
@@ -52,7 +46,6 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     OfflineStore.instance.init();
     Auth.instance.addListener(_onAuth);
     _load();
-    _loadComments();
   }
 
   @override
@@ -99,85 +92,6 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       });
     }
     _loadChapters();
-  }
-
-  Future<void> _loadComments({bool more = false, bool force = false}) async {
-    if (_commentsLoading) return;
-    if (more && _commentTotal > 0 && _comments.length >= _commentTotal) return;
-    setState(() {
-      _commentsLoading = true;
-      _commentError = null;
-    });
-    try {
-      final next = more ? _commentPage + 1 : 1;
-      final res = await _api.comments(widget.comicId, page: next);
-      if (!mounted) return;
-      setState(() {
-        if (!more && force) {}
-        if (more) {
-          _comments.addAll(res.list);
-        } else {
-          _comments
-            ..clear()
-            ..addAll(res.list);
-        }
-        _commentPage = next;
-        _commentTotal = res.total > 0 ? res.total : _comments.length;
-        _commentsLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _commentsLoading = false;
-        _commentError = e;
-      });
-    }
-  }
-
-  Future<void> _writeComment() async {
-    if (!Auth.instance.loggedIn) {
-      await _openLogin();
-      if (!Auth.instance.loggedIn) return;
-    }
-    if (!mounted) return;
-    final ctrl = TextEditingController();
-    final text = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('写评论', style: TextStyle(fontSize: 15)),
-        content: TextField(
-          controller: ctrl,
-          maxLines: 4,
-          maxLength: 300,
-          autofocus: true,
-          decoration: const InputDecoration(
-            hintText: '说说你对这部漫画的看法…',
-            border: OutlineInputBorder(),
-            isDense: true,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-            child: const Text('发表'),
-          ),
-        ],
-      ),
-    );
-    if (text == null || text.isEmpty) return;
-    if (!mounted) return;
-    try {
-      await _api.postComment(widget.comicId, text);
-      if (!mounted) return;
-      _toast('评论已发表');
-      await _loadComments(force: true);
-    } catch (e) {
-      if (mounted) _toast('$e');
-    }
   }
 
   Future<void> _loadChapters() async {
@@ -286,9 +200,9 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                 children: [
                   _header(comic!),
                   _actionBar(comic),
+                  _commentEntry(),
                   _tagSection(comic),
                   _intro(comic),
-                  _commentsSection(),
                   _chapterHeader(),
                   _chapterList(),
                   const SafeArea(top: false, child: SizedBox(height: 12)),
@@ -464,6 +378,42 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     );
   }
 
+  Widget _commentEntry() {
+    return Container(
+      color: CopyStyle.sectionBg(context),
+      padding: const EdgeInsets.fromLTRB(
+        CopyStyle.hPad,
+        0,
+        CopyStyle.hPad,
+        CopyStyle.hPad,
+      ),
+      child: SizedBox(
+        height: 38,
+        width: double.infinity,
+        child: OutlinedButton.icon(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => CommentsPage(
+                comicId: widget.comicId,
+                comicTitle: _comic?.title ?? '',
+              ),
+            ),
+          ),
+          style: OutlinedButton.styleFrom(
+            backgroundColor: CopyStyle.buttonBg,
+            foregroundColor: CopyStyle.buttonText,
+            side: const BorderSide(color: CopyStyle.buttonBorder),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
+          icon: const Icon(Icons.chat_bubble_outline, size: 15),
+          label: const Text('评论', style: TextStyle(fontSize: 13)),
+        ),
+      ),
+    );
+  }
+
   int _resumeIndex() {
     if (_resumeChapterId.isEmpty) return 0;
     final i = _chapters.indexWhere((c) => c.uuid == _resumeChapterId);
@@ -545,208 +495,6 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   _showFullIntro ? '收起' : '展开',
                   style: const TextStyle(fontSize: 11, color: CopyStyle.brand),
                 ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _commentsSection() {
-    return Container(
-      color: CopyStyle.sectionBg(context),
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.all(CopyStyle.hPad),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Text(
-                '评论',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: CopyStyle.titleColor(context),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                _commentTotal > 0 ? '$_commentTotal' : '',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: CopyStyle.subColor(context),
-                ),
-              ),
-              const Spacer(),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _writeComment,
-                child: Container(
-                  height: 28,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: CopyStyle.buttonBg,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: CopyStyle.buttonBorder),
-                  ),
-                  child: Text(
-                    '写评论',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: CopyStyle.titleColor(context),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (_commentsLoading && _comments.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 20),
-              child: Center(
-                child: SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
-            )
-          else if (_comments.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Text(
-                _commentError != null ? '评论加载失败：$_commentError' : '还没有评论',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: CopyStyle.subColor(context),
-                ),
-              ),
-            )
-          else
-            for (final c in _comments) _commentRow(c),
-          if (_comments.isNotEmpty && _comments.length < _commentTotal)
-            Center(
-              child: TextButton(
-                onPressed: () => _loadComments(more: true),
-                child: Text(
-                  _commentsLoading ? '加载中…' : '查看更多评论',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: CopyStyle.subColor(context),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _commentRow(MwbComment c, {bool isReply = false}) {
-    return Padding(
-      padding: EdgeInsets.only(top: isReply ? 8 : 12, left: isReply ? 36 : 0),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          CircleAvatar(
-            radius: isReply ? 11 : 14,
-            backgroundColor: CopyStyle.chipBg(context),
-            backgroundImage: c.avatar.isEmpty ? null : MwbImage(c.avatar),
-            child: c.avatar.isEmpty
-                ? Text(
-                    c.author.isEmpty ? '匿' : c.author.characters.first,
-                    style: TextStyle(
-                      fontSize: isReply ? 9 : 11,
-                      color: CopyStyle.subColor(context),
-                    ),
-                  )
-                : null,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        c.author,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: CopyStyle.subColor(context),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      c.createdAt,
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: CopyStyle.subColor(context),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  c.content,
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 1.4,
-                    color: CopyStyle.titleColor(context),
-                  ),
-                ),
-                if (c.chapterTitle.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 3),
-                    child: Text(
-                      '来自《${c.chapterTitle}》',
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: CopyStyle.subColor(context),
-                      ),
-                    ),
-                  ),
-                if (c.likes > 0)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.favorite_border,
-                          size: 12,
-                          color: CopyStyle.subColor(context),
-                        ),
-                        const SizedBox(width: 3),
-                        Text(
-                          '${c.likes}',
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: CopyStyle.subColor(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                for (final r in c.replies.take(2))
-                  _commentRow(r, isReply: true),
-                if (c.replies.length > 2)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4, left: 36),
-                    child: Text(
-                      '共 ${c.replies.length} 条回复',
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: CopyStyle.subColor(context),
-                      ),
-                    ),
-                  ),
               ],
             ),
           ),

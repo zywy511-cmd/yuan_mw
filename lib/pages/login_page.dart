@@ -27,6 +27,7 @@ class _LoginPageState extends State<LoginPage> {
 
   String _captchaId = '';
   String _captchaData = '';
+  bool _captchaLoading = false;
 
   @override
   void initState() {
@@ -54,16 +55,48 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> _refreshCaptcha() async {
+    if (_captchaLoading) return;
+    setState(() => _captchaLoading = true);
     try {
       final c = await MwbApi.instance.captcha();
       if (!mounted) return;
       setState(() {
         _captchaId = c.captchaId;
         _captchaData = c.imageBase64;
+        _captchaLoading = false;
       });
     } catch (e) {
-      if (mounted) _toast('验证码加载失败：$e');
+      if (!mounted) return;
+      setState(() => _captchaLoading = false);
+      _toast('验证码加载失败：$e');
     }
+  }
+
+  Widget _captchaBox() {
+    if (_captchaLoading && _captchaData.isEmpty) {
+      return Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(strokeWidth: 1.6),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            '验证码加载中...',
+            style: TextStyle(fontSize: 10, color: CopyStyle.subColor(context)),
+          ),
+        ],
+      );
+    }
+    if (_captchaData.isEmpty) {
+      return Text(
+        '点击获取',
+        style: TextStyle(fontSize: 12, color: CopyStyle.subColor(context)),
+      );
+    }
+    return _captchaImage();
   }
 
   Future<void> _submit() async {
@@ -190,25 +223,24 @@ class _LoginPageState extends State<LoginPage> {
                 ),
                 const SizedBox(width: 8),
                 GestureDetector(
-                  onTap: _refreshCaptcha,
+                  onTap: _captchaLoading ? null : _refreshCaptcha,
                   child: Container(
                     width: 112,
                     height: 44,
                     decoration: BoxDecoration(
-                      color: CopyStyle.chipBg(context),
+                      color: CopyStyle.buttonBg,
                       borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: CopyStyle.buttonBorder),
                     ),
                     alignment: Alignment.center,
-                    child: _captchaData.isEmpty
-                        ? Text(
-                            '获取验证码',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: CopyStyle.brand,
-                            ),
-                          )
-                        : _captchaImage(),
+                    child: _captchaBox(),
                   ),
+                ),
+                IconButton(
+                  onPressed: _captchaLoading ? null : _refreshCaptcha,
+                  tooltip: '刷新验证码',
+                  icon: const Icon(Icons.refresh, size: 20),
+                  color: CopyStyle.subColor(context),
                 ),
               ],
             ),
