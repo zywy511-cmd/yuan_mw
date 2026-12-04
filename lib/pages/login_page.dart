@@ -44,9 +44,7 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   void _toast(String text) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(text)));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   void _switchMode(bool register) {
@@ -75,8 +73,12 @@ class _LoginPageState extends State<LoginPage> {
     if (username.isEmpty) return _toast('请输入用户名');
     if (password.isEmpty) return _toast('请输入密码');
     if (_register) {
+      if (_email.text.trim().isEmpty) return _toast('请填写邮箱');
+      if (!_email.text.contains('@')) return _toast('邮箱格式不正确');
+      if (_nickname.text.trim().isEmpty) return _toast('请填写昵称');
       if (_captchaId.isEmpty || _captchaData.isEmpty) {
-        return _toast('请先获取验证码');
+        _refreshCaptcha();
+        return _toast('正在获取验证码，请稍后输入');
       }
       if (_captchaInput.text.trim().isEmpty) return _toast('请输入图形验证码');
     }
@@ -103,6 +105,7 @@ class _LoginPageState extends State<LoginPage> {
     } catch (e) {
       if (!mounted) return;
       _toast('$e');
+      // 验证码是一次性的，失败后换一张
       if (_register) _refreshCaptcha();
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -142,12 +145,7 @@ class _LoginPageState extends State<LoginPage> {
           const SizedBox(height: 22),
           _modeBar(),
           const SizedBox(height: 14),
-          _field(
-            _username,
-            '用户名',
-            icon: Icons.person_outline,
-            hint: '漫屋吧用户名',
-          ),
+          _field(_username, '用户名', icon: Icons.person_outline, hint: '漫屋吧用户名'),
           const SizedBox(height: 10),
           _field(
             _password,
@@ -168,16 +166,16 @@ class _LoginPageState extends State<LoginPage> {
             const SizedBox(height: 10),
             _field(
               _email,
-              '邮箱（选填）',
+              '邮箱',
               icon: Icons.mail_outline,
-              hint: '用于找回密码',
+              hint: '常用邮箱，如 gmail / QQ 邮箱',
             ),
             const SizedBox(height: 10),
             _field(
               _nickname,
-              '昵称（选填）',
+              '昵称',
               icon: Icons.badge_outlined,
-              hint: '不填就用用户名',
+              hint: '站内显示的名字',
             ),
             const SizedBox(height: 10),
             Row(
@@ -194,7 +192,7 @@ class _LoginPageState extends State<LoginPage> {
                 GestureDetector(
                   onTap: _refreshCaptcha,
                   child: Container(
-                    width: 100,
+                    width: 112,
                     height: 44,
                     decoration: BoxDecoration(
                       color: CopyStyle.chipBg(context),
@@ -303,11 +301,7 @@ class _LoginPageState extends State<LoginPage> {
     }
 
     return Row(
-      children: [
-        item('登录', false),
-        const SizedBox(width: 8),
-        item('注册', true),
-      ],
+      children: [item('登录', false), const SizedBox(width: 8), item('注册', true)],
     );
   }
 

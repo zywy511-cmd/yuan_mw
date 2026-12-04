@@ -9,6 +9,7 @@ import '../state/auth.dart';
 import '../theme/copy_theme.dart';
 import '../utils/favorites.dart';
 import '../widgets/copy_widgets.dart';
+import '../widgets/mwb_image.dart';
 import 'login_page.dart';
 import 'reader_page.dart';
 
@@ -36,6 +37,12 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   bool _showFullIntro = false;
   String _resumeChapterId = '';
 
+  final List<MwbComment> _comments = <MwbComment>[];
+  int _commentPage = 0;
+  int _commentTotal = 0;
+  bool _commentsLoading = false;
+  Object? _commentError;
+
   @override
   void initState() {
     super.initState();
@@ -45,6 +52,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     OfflineStore.instance.init();
     Auth.instance.addListener(_onAuth);
     _load();
+    _loadComments();
   }
 
   @override
@@ -93,6 +101,85 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     _loadChapters();
   }
 
+  Future<void> _loadComments({bool more = false, bool force = false}) async {
+    if (_commentsLoading) return;
+    if (more && _commentTotal > 0 && _comments.length >= _commentTotal) return;
+    setState(() {
+      _commentsLoading = true;
+      _commentError = null;
+    });
+    try {
+      final next = more ? _commentPage + 1 : 1;
+      final res = await _api.comments(widget.comicId, page: next);
+      if (!mounted) return;
+      setState(() {
+        if (!more && force) {}
+        if (more) {
+          _comments.addAll(res.list);
+        } else {
+          _comments
+            ..clear()
+            ..addAll(res.list);
+        }
+        _commentPage = next;
+        _commentTotal = res.total > 0 ? res.total : _comments.length;
+        _commentsLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _commentsLoading = false;
+        _commentError = e;
+      });
+    }
+  }
+
+  Future<void> _writeComment() async {
+    if (!Auth.instance.loggedIn) {
+      await _openLogin();
+      if (!Auth.instance.loggedIn) return;
+    }
+    if (!mounted) return;
+    final ctrl = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('写评论', style: TextStyle(fontSize: 15)),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 4,
+          maxLength: 300,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: '说说你对这部漫画的看法…',
+            border: OutlineInputBorder(),
+            isDense: true,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('发表'),
+          ),
+        ],
+      ),
+    );
+    if (text == null || text.isEmpty) return;
+    if (!mounted) return;
+    try {
+      await _api.postComment(widget.comicId, text);
+      if (!mounted) return;
+      _toast('评论已发表');
+      await _loadComments(force: true);
+    } catch (e) {
+      if (mounted) _toast('$e');
+    }
+  }
+
   Future<void> _loadChapters() async {
     setState(() => _chaptersLoading = true);
     try {
@@ -135,9 +222,8 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   }
 
   Future<void> _openLogin() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const LoginPage()),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const LoginPage()));
     if (mounted) _refreshFavorite();
   }
 
@@ -173,7 +259,22 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     final comic = _comic;
     return Scaffold(
       backgroundColor: CopyStyle.pageBg(context),
-      appBar: AppBar(title: const Text('漫画详情')),
+      appBar: AppBar(
+        title: const Text('漫画详情'),
+        actions: [
+          IconButton(
+            onPressed: _favoriteBusy ? null : _toggleFavorite,
+            tooltip: _favorite ? '取消收藏' : '收藏',
+            icon: Icon(
+              _favorite ? Icons.star : Icons.star_border,
+              size: 22,
+              color: _favorite
+                  ? const Color(0xFFF0A020)
+                  : CopyStyle.titleColor(context),
+            ),
+          ),
+        ],
+      ),
       body: _loading && comic == null
           ? const Center(child: CircularProgressIndicator())
           : _error != null && comic == null
@@ -187,6 +288,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   _actionBar(comic),
                   _tagSection(comic),
                   _intro(comic),
+                  _commentsSection(),
                   _chapterHeader(),
                   _chapterList(),
                   const SafeArea(top: false, child: SizedBox(height: 12)),
@@ -237,43 +339,40 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                       color: CopyStyle.subColor(context),
                     ),
                   ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    if (comic.statusName.isNotEmpty)
-                      Container(
-                        margin: const EdgeInsets.only(right: 8),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: CopyStyle.brand.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(3),
-                        ),
-                        child: Text(
-                          comic.statusName,
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: CopyStyle.brandDeep,
+                if (comic.statusName.isNotEmpty || comic.views > 0) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      if (comic.statusName.isNotEmpty)
+                        Container(
+                          margin: const EdgeInsets.only(right: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: CopyStyle.brand.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                          child: Text(
+                            comic.statusName,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: CopyStyle.titleColor(context),
+                            ),
                           ),
                         ),
-                      ),
-                    const Icon(
-                      Icons.local_fire_department,
-                      size: 13,
-                      color: CopyStyle.fire,
-                    ),
-                    const SizedBox(width: 2),
-                    Text(
-                      copyFormatPopular(comic.popular),
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: CopyStyle.fire,
-                      ),
-                    ),
-                  ],
-                ),
+                      if (comic.views > 0)
+                        Text(
+                          '收藏 ${copyFormatPopular(comic.likes)}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: CopyStyle.subColor(context),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 6),
                 if (comic.updatedAt > 0)
                   Text(
@@ -313,74 +412,50 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       child: Row(
         children: [
           Expanded(
+            flex: 3,
             child: SizedBox(
               height: 38,
-              child: FilledButton(
+              child: OutlinedButton(
                 onPressed: _chapters.isEmpty
                     ? null
                     : () => _openReader(_resumeIndex()),
-                style: FilledButton.styleFrom(
-                  backgroundColor: CopyStyle.brand,
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: CopyStyle.buttonBg,
+                  foregroundColor: CopyStyle.buttonText,
+                  side: const BorderSide(color: CopyStyle.buttonBorder),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
                 child: Text(
                   _resumeIndex() > 0 ? '继续阅读' : '开始阅读',
-                  style: const TextStyle(fontSize: 13),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          SizedBox(
-            height: 38,
-            child: OutlinedButton(
-              onPressed: _favoriteBusy ? null : _toggleFavorite,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: _favorite
-                    ? CopyStyle.fire
-                    : CopyStyle.brand,
-                side: BorderSide(
-                  color: _favorite ? CopyStyle.fire : CopyStyle.brand,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(4),
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    _favorite ? Icons.star : Icons.star_border,
-                    size: 15,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
                   ),
-                  const SizedBox(width: 3),
-                  Text(
-                    _favorite ? '已收藏' : '收藏',
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
           if (kOfflineCacheEnabled) ...[
             const SizedBox(width: 8),
-            SizedBox(
-              height: 38,
-              child: OutlinedButton.icon(
-                onPressed: _chapters.isEmpty ? null : _cacheAll,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: CopyStyle.brand,
-                  side: BorderSide(
-                    color: CopyStyle.brand.withValues(alpha: 0.6),
+            Expanded(
+              flex: 2,
+              child: SizedBox(
+                height: 38,
+                child: OutlinedButton.icon(
+                  onPressed: _chapters.isEmpty ? null : _cacheAll,
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: CopyStyle.buttonBg,
+                    foregroundColor: CopyStyle.buttonText,
+                    side: const BorderSide(color: CopyStyle.buttonBorder),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(4),
+                    ),
                   ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(4),
-                  ),
+                  icon: const Icon(Icons.download_outlined, size: 15),
+                  label: const Text('下载', style: TextStyle(fontSize: 13)),
                 ),
-                icon: const Icon(Icons.download_outlined, size: 15),
-                label: const Text('下载', style: TextStyle(fontSize: 13)),
               ),
             ),
           ],
@@ -468,11 +543,210 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                 const SizedBox(height: 4),
                 Text(
                   _showFullIntro ? '收起' : '展开',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: CopyStyle.brand,
+                  style: const TextStyle(fontSize: 11, color: CopyStyle.brand),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _commentsSection() {
+    return Container(
+      color: CopyStyle.sectionBg(context),
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(CopyStyle.hPad),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                '评论',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: CopyStyle.titleColor(context),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                _commentTotal > 0 ? '$_commentTotal' : '',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: CopyStyle.subColor(context),
+                ),
+              ),
+              const Spacer(),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _writeComment,
+                child: Container(
+                  height: 28,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: CopyStyle.buttonBg,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: CopyStyle.buttonBorder),
+                  ),
+                  child: Text(
+                    '写评论',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: CopyStyle.titleColor(context),
+                    ),
                   ),
                 ),
+              ),
+            ],
+          ),
+          if (_commentsLoading && _comments.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(
+                child: SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+            )
+          else if (_comments.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Text(
+                _commentError != null ? '评论加载失败：$_commentError' : '还没有评论',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: CopyStyle.subColor(context),
+                ),
+              ),
+            )
+          else
+            for (final c in _comments) _commentRow(c),
+          if (_comments.isNotEmpty && _comments.length < _commentTotal)
+            Center(
+              child: TextButton(
+                onPressed: () => _loadComments(more: true),
+                child: Text(
+                  _commentsLoading ? '加载中…' : '查看更多评论',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: CopyStyle.subColor(context),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _commentRow(MwbComment c, {bool isReply = false}) {
+    return Padding(
+      padding: EdgeInsets.only(top: isReply ? 8 : 12, left: isReply ? 36 : 0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CircleAvatar(
+            radius: isReply ? 11 : 14,
+            backgroundColor: CopyStyle.chipBg(context),
+            backgroundImage: c.avatar.isEmpty ? null : MwbImage(c.avatar),
+            child: c.avatar.isEmpty
+                ? Text(
+                    c.author.isEmpty ? '匿' : c.author.characters.first,
+                    style: TextStyle(
+                      fontSize: isReply ? 9 : 11,
+                      color: CopyStyle.subColor(context),
+                    ),
+                  )
+                : null,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        c.author,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: CopyStyle.subColor(context),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      c.createdAt,
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: CopyStyle.subColor(context),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  c.content,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.4,
+                    color: CopyStyle.titleColor(context),
+                  ),
+                ),
+                if (c.chapterTitle.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text(
+                      '来自《${c.chapterTitle}》',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: CopyStyle.subColor(context),
+                      ),
+                    ),
+                  ),
+                if (c.likes > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.favorite_border,
+                          size: 12,
+                          color: CopyStyle.subColor(context),
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          '${c.likes}',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: CopyStyle.subColor(context),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                for (final r in c.replies.take(2))
+                  _commentRow(r, isReply: true),
+                if (c.replies.length > 2)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, left: 36),
+                    child: Text(
+                      '共 ${c.replies.length} 条回复',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: CopyStyle.subColor(context),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -485,12 +759,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     return Container(
       margin: const EdgeInsets.only(top: 8),
       color: CopyStyle.sectionBg(context),
-      padding: const EdgeInsets.fromLTRB(
-        CopyStyle.hPad,
-        10,
-        CopyStyle.hPad,
-        6,
-      ),
+      padding: const EdgeInsets.fromLTRB(CopyStyle.hPad, 10, CopyStyle.hPad, 6),
       child: Row(
         children: [
           Text(
@@ -524,9 +793,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     return Container(
       color: CopyStyle.sectionBg(context),
       child: Column(
-        children: [
-          for (var i = 0; i < _chapters.length; i++) _chapterRow(i),
-        ],
+        children: [for (var i = 0; i < _chapters.length; i++) _chapterRow(i)],
       ),
     );
   }

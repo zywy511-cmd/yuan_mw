@@ -96,31 +96,13 @@ class CopyComicTile extends StatelessWidget {
               author,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11, color: CopyStyle.subColor(context)),
+              style: TextStyle(
+                fontSize: 11,
+                color: CopyStyle.subColor(context),
+              ),
             ),
           ],
           const SizedBox(height: 3),
-          Row(
-            children: [
-              const Icon(
-                Icons.local_fire_department,
-                size: 12,
-                color: CopyStyle.fire,
-              ),
-              const SizedBox(width: 2),
-              Flexible(
-                child: Text(
-                  copyFormatPopular(comic.popular),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: CopyStyle.fire,
-                  ),
-                ),
-              ),
-            ],
-          ),
         ],
       ),
     );
@@ -145,12 +127,7 @@ class CopySectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        CopyStyle.hPad,
-        12,
-        CopyStyle.hPad,
-        8,
-      ),
+      padding: const EdgeInsets.fromLTRB(CopyStyle.hPad, 12, CopyStyle.hPad, 8),
       child: Row(
         children: [
           Container(
@@ -270,7 +247,10 @@ class CopyEmptyHint extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               text,
-              style: TextStyle(fontSize: 13, color: CopyStyle.subColor(context)),
+              style: TextStyle(
+                fontSize: 13,
+                color: CopyStyle.subColor(context),
+              ),
             ),
           ],
         ),

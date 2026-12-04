@@ -93,16 +93,13 @@ class _SearchPageState extends State<SearchPage> {
           height: 34,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
-            color: CopyStyle.chipBg(context),
+            color: CopyStyle.buttonBg,
             borderRadius: BorderRadius.circular(17),
+            border: Border.all(color: CopyStyle.buttonBorder),
           ),
           child: Row(
             children: [
-              Icon(
-                Icons.search,
-                size: 16,
-                color: CopyStyle.subColor(context),
-              ),
+              Icon(Icons.search, size: 16, color: CopyStyle.subColor(context)),
               const SizedBox(width: 6),
               Expanded(
                 child: TextField(
@@ -162,10 +159,7 @@ class _SearchPageState extends State<SearchPage> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_items.isEmpty && _error != null) {
-      return CopyErrorHint(
-        message: '搜索失败：$_error',
-        onRetry: () => _search(),
-      );
+      return CopyErrorHint(message: '搜索失败：$_error', onRetry: () => _search());
     }
     if (_items.isEmpty) {
       return CopyEmptyHint(text: '没有找到「$_keyword」相关漫画');

@@ -5,9 +5,15 @@ import 'package:material_ui/material_ui.dart';
 class CopyStyle {
   CopyStyle._();
 
-  static const brand = Color(0xFF1FA9E2);
-  static const brandDeep = Color(0xFF0C93D0);
-  static const brandLight = Color(0xFF45BEF0);
+  /// 主色改为中性灰（不再用蓝），走截图那种灰白灰白的中性风格。
+  static const brand = Color(0xFF4A4A4A);
+  static const brandDeep = Color(0xFF242424);
+  static const brandLight = Color(0xFF7C7C7C);
+
+  /// 白底按钮（搜索 / 开始阅读 / 下载 / 章节这类主操作都用这一套）。
+  static const buttonBg = Colors.white;
+  static const buttonBorder = Color(0xFFE3E5E8);
+  static const buttonText = Color(0xFF222222);
   static const fire = Color(0xFFFF6B00);
   static const redTag = Color(0xFFE5382F);
   static const rankGold = Color(0xFFFFB300);
@@ -17,16 +23,18 @@ class CopyStyle {
   static const gridGap = 10.0;
   static const coverAspect = 3 / 4;
 
+  /// 顶栏底色：白 → 极浅灰，不再有品牌色块。
   static const LinearGradient headerGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [brandLight, brand, brandDeep],
+    colors: [Color(0xFFFFFFFF), Color(0xFFF7F8F9)],
   );
 
-  static bool _dark(BuildContext c) => Theme.of(c).brightness == Brightness.dark;
+  static bool _dark(BuildContext c) =>
+      Theme.of(c).brightness == Brightness.dark;
 
   static Color pageBg(BuildContext c) =>
-      _dark(c) ? const Color(0xFF0F0F0F) : const Color(0xFFF2F3F5);
+      _dark(c) ? const Color(0xFF0F0F0F) : const Color(0xFFF4F5F6);
 
   static Color sectionBg(BuildContext c) =>
       _dark(c) ? const Color(0xFF1B1B1B) : Colors.white;
@@ -93,10 +101,10 @@ ThemeData buildCopyTheme(Brightness brightness) {
     splashFactory: InkSparkle.splashFactory,
     scaffoldBackgroundColor: brightness == Brightness.dark
         ? const Color(0xFF0F0F0F)
-        : const Color(0xFFF2F3F5),
+        : const Color(0xFFF4F5F6),
     appBarTheme: const AppBarTheme(
-      backgroundColor: CopyStyle.brand,
-      foregroundColor: Colors.white,
+      backgroundColor: Colors.white,
+      foregroundColor: Color(0xFF1A1A1A),
       elevation: 0,
       centerTitle: true,
     ),

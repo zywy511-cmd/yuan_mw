@@ -164,6 +164,9 @@ class MwbApi {
     String method = 'GET',
     bool auth = false,
     Duration? timeout,
+
+    /// 少数接口（如 `/user/captcha`）没有 `code` 信封，需要跳过 code 校验。
+    bool requireCode = true,
   }) async {
     final headers = <String, String>{};
     if (auth && _token.isNotEmpty) {
@@ -191,7 +194,7 @@ class MwbApi {
         throw MwbApiException('接口返回异常（HTTP ${res.statusCode}）');
       }
       final code = mwbInt(data['code']);
-      if (code != 200) {
+      if (requireCode && code != 200) {
         final msg = mwbStr(data['msg']).trim();
         throw MwbApiException(
           msg.isNotEmpty ? msg : '接口异常（code=$code）',
@@ -262,13 +265,7 @@ class MwbApi {
         'page': {'page': page, 'pageSize': pageSize},
         'category': tag.isEmpty ? 'comic' : 'comic',
         'sort': 0,
-        'comic': {
-          'status': -1,
-          'day': 0,
-          'tag': '',
-          'level': 0,
-          'areaId': 0,
-        },
+        'comic': {'status': -1, 'day': 0, 'tag': '', 'level': 0, 'areaId': 0},
         'video': {
           'year': 0,
           'typeId': 0,
@@ -332,9 +329,9 @@ class MwbApi {
       '/comic/chapter',
       query: {'comicId': comicId, 'page': 1, 'pageSize': 1},
     );
-    final total = mwbInt((first['pagination'] is Map)
-        ? (first['pagination'] as Map)['total']
-        : 0);
+    final total = mwbInt(
+      (first['pagination'] is Map) ? (first['pagination'] as Map)['total'] : 0,
+    );
     if (total <= 0) return const [];
     final all = await _request(
       '/comic/chapter',
@@ -490,15 +487,14 @@ class MwbApi {
     final isPng = b[0] == 0x89 && b[1] == 0x50;
     final isGif = b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46;
     final isBmp = b[0] == 0x42 && b[1] == 0x4D;
-    final isWebp =
-        b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46;
+    final isWebp = b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46;
     return isJpeg || isPng || isGif || isBmp || isWebp;
   }
 
   // ── 账号 ───────────────────────────────────────────────────────
 
   Future<({String imageBase64, String captchaId})> captcha() async {
-    final body = await _request('/user/captcha');
+    final body = await _request('/user/captcha', requireCode: false);
     final src = body['data'] is Map
         ? Map<String, dynamic>.from(body['data'] as Map)
         : body;
@@ -566,9 +562,12 @@ class MwbApi {
                 : data['userId']
           : nested['userId'],
     );
-    _nickname = mwbStr(
-      mwbStr(nested['nickname']).isEmpty ? data['nickname'] : nested['nickname'],
-    ).trim().isEmpty
+    _nickname =
+        mwbStr(
+          mwbStr(nested['nickname']).isEmpty
+              ? data['nickname']
+              : nested['nickname'],
+        ).trim().isEmpty
         ? fallbackNick
         : mwbStr(
             mwbStr(nested['nickname']).isEmpty
@@ -637,6 +636,55 @@ class MwbApi {
     _nickname = '';
     _avatar = '';
     _userId = '';
+  }
+
+  // ── 评论 ───────────────────────────────────────────────────────
+
+  /// 漫画评论列表（`/api/comments`）。
+  Future<({List<MwbComment> list, int total})> comments(
+    String comicId, {
+    int page = 1,
+    int pageSize = 20,
+    String sort = 'hot',
+  }) async {
+    final body = await _request(
+      '/comments',
+      query: {
+        'comic_id': comicId,
+        'page': page,
+        'page_size': pageSize,
+        'sort': sort,
+      },
+    );
+    final data = _data(body);
+    final raw = data['list'];
+    final list = raw is List
+        ? raw
+              .whereType<Map>()
+              .map((e) => MwbComment.fromJson(Map<String, dynamic>.from(e)))
+              .toList()
+        : <MwbComment>[];
+    return (list: list, total: mwbInt(data['total']));
+  }
+
+  /// 发评论 / 回复。`parentId` 为 0 时是评论漫画，否则回复某条评论。
+  Future<void> postComment(
+    String comicId,
+    String content, {
+    int parentId = 0,
+  }) async {
+    if (!loggedIn) throw MwbApiException('请先登录漫屋吧账号');
+    await _request(
+      '/comment',
+      method: 'POST',
+      auth: true,
+      body: {
+        'comic_id': comicId,
+        'content': content,
+        'parent_id': parentId,
+        'reply_to_id': parentId == 0 ? '' : '$parentId',
+      },
+    );
   }
 
   // ── 收藏 ───────────────────────────────────────────────────────

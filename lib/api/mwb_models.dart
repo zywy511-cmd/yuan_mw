@@ -17,7 +17,10 @@ String mwbStr(dynamic v, [String fallback = '']) =>
 /// 标签串（`韩漫,19r,完整版`）拆成列表。
 List<String> mwbTags(dynamic raw) {
   if (raw is List) {
-    return raw.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList();
+    return raw
+        .map((e) => e.toString().trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
   }
   return mwbStr(raw)
       .split(RegExp(r'[,，、/]'))
@@ -198,17 +201,81 @@ class ChapterDetail {
   final String comicName;
   final String comicPathWord;
 
-  ChapterDetail copyWith({List<String>? contents, String? prev, String? next}) =>
-      ChapterDetail(
-        uuid: uuid,
-        name: name,
-        index: index,
-        contents: contents ?? this.contents,
-        prev: prev ?? this.prev,
-        next: next ?? this.next,
-        comicName: comicName,
-        comicPathWord: comicPathWord,
-      );
+  ChapterDetail copyWith({
+    List<String>? contents,
+    String? prev,
+    String? next,
+  }) => ChapterDetail(
+    uuid: uuid,
+    name: name,
+    index: index,
+    contents: contents ?? this.contents,
+    prev: prev ?? this.prev,
+    next: next ?? this.next,
+    comicName: comicName,
+    comicPathWord: comicPathWord,
+  );
+}
+
+/// 一条漫画评论（含它的回复）。
+class MwbComment {
+  const MwbComment({
+    required this.id,
+    required this.author,
+    required this.avatar,
+    required this.content,
+    this.createdAt = '',
+    this.likes = 0,
+    this.chapterTitle = '',
+    this.isEssential = false,
+    this.replies = const [],
+    this.replyToName = '',
+  });
+
+  final String id;
+  final String author;
+  final String avatar;
+  final String content;
+  final String createdAt;
+  final int likes;
+  final String chapterTitle;
+  final bool isEssential;
+  final String replyToName;
+  final List<MwbComment> replies;
+
+  int get replyCount => replies.length;
+
+  /// `/api/comments` 的单条结构。
+  factory MwbComment.fromJson(Map<String, dynamic> json) {
+    final user = json['user'] is Map
+        ? Map<String, dynamic>.from(json['user'] as Map)
+        : const <String, dynamic>{};
+    final nick = mwbStr(user['nickname']).trim();
+    final name = nick.isNotEmpty ? nick : mwbStr(user['username']).trim();
+    final replyUser = json['reply_user'] is Map
+        ? Map<String, dynamic>.from(json['reply_user'] as Map)
+        : const <String, dynamic>{};
+    final reply = json['replies'];
+    return MwbComment(
+      id: mwbStr(json['id']).trim(),
+      author: name.isEmpty ? '匿名' : name,
+      avatar: mwbStr(user['avatar']).trim(),
+      content: mwbStr(json['content']).trim(),
+      createdAt: mwbStr(json['created_at']).trim(),
+      likes: mwbInt(json['likes']),
+      chapterTitle: mwbStr(json['chapter_title']).trim(),
+      isEssential: json['is_essential'] == true,
+      replyToName: mwbStr(replyUser['nickname']).trim().isEmpty
+          ? mwbStr(replyUser['username']).trim()
+          : mwbStr(replyUser['nickname']).trim(),
+      replies: reply is List
+          ? reply
+                .whereType<Map>()
+                .map((e) => MwbComment.fromJson(Map<String, dynamic>.from(e)))
+                .toList()
+          : const [],
+    );
+  }
 }
 
 /// 分类标签（内置的 22 个主分类，和站点 `/cate` 的 slug 一致）。

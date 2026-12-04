@@ -9,6 +9,8 @@ import 'comic_detail_page.dart';
 import 'search_page.dart';
 
 /// 顶部四个栏目：热门收藏 / 热门榜单 / 分类 / 最新完整版。
+///
+/// 四个栏目用 PageView 承载，左右滑动跟随手指，指示条带过渡动画。
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -20,13 +22,23 @@ class _HomePageState extends State<HomePage> {
   static const _titles = ['热门收藏', '热门榜单', '分类', '最新完整版'];
 
   final _api = MwbApi.instance;
-  final _scroll = ScrollController();
 
   int _tab = 0;
   int _rank = 0;
 
+  /// 每个栏目各自一套滚动控制器，滑动时互不影响。
+  final Map<int, ScrollController> _scrolls = {
+    0: ScrollController(),
+    1: ScrollController(),
+    3: ScrollController(),
+  };
+
   /// 每个栏目的数据：首页接口每页只有 6 条，最多 20 页。
-  final Map<int, List<Comic>> _items = {0: <Comic>[], 1: <Comic>[], 3: <Comic>[]};
+  final Map<int, List<Comic>> _items = {
+    0: <Comic>[],
+    1: <Comic>[],
+    3: <Comic>[],
+  };
   final Map<int, int> _page = {0: 0, 1: 0, 3: 0};
   final Map<int, bool> _loading = {0: false, 1: false, 3: false};
   final Map<int, bool> _hasMore = {0: true, 1: true, 3: true};
@@ -40,27 +52,31 @@ class _HomePageState extends State<HomePage> {
   bool _categoryLoading = false;
   Object? _categoryError;
 
+  PageController? _pageController;
+
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(_onScroll);
+    for (final e in _scrolls.entries) {
+      e.value.addListener(() => _onScroll(e.key));
+    }
     _loadTab(0);
   }
 
   @override
   void dispose() {
-    _scroll.dispose();
+    for (final c in _scrolls.values) {
+      c.dispose();
+    }
+    _pageController?.dispose();
     super.dispose();
   }
 
-  void _onScroll() {
-    if (!_scroll.hasClients) return;
-    if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 320) {
-      if (_tab == 2) {
-        _loadCategory(more: true);
-      } else {
-        _loadTab(_tab, more: true);
-      }
+  void _onScroll(int tab) {
+    final c = _scrolls[tab];
+    if (c == null || !c.hasClients) return;
+    if (c.position.pixels >= c.position.maxScrollExtent - 320) {
+      _loadTab(tab, more: true);
     }
   }
 
@@ -71,7 +87,11 @@ class _HomePageState extends State<HomePage> {
     _ => 'comic',
   };
 
-  Future<void> _loadTab(int tab, {bool more = false, bool force = false}) async {
+  Future<void> _loadTab(
+    int tab, {
+    bool more = false,
+    bool force = false,
+  }) async {
     if (tab == 2) return _loadCategory(more: more, force: force);
     if (_loading[tab] == true) return;
     if (!more) {
@@ -145,7 +165,12 @@ class _HomePageState extends State<HomePage> {
     if (_tab == tab) return;
     HapticFeedback.selectionClick();
     setState(() => _tab = tab);
-    if (_scroll.hasClients) _scroll.jumpTo(0);
+    _pageController ??= PageController(initialPage: _tab);
+    _pageController!.animateToPage(
+      tab,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
     _loadTab(tab);
   }
 
@@ -179,13 +204,32 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
+    _pageController ??= PageController(initialPage: _tab);
     return Scaffold(
       backgroundColor: CopyStyle.pageBg(context),
       body: Column(
         children: [
           _header(),
           _tabBar(),
-          Expanded(child: _body()),
+          Expanded(
+            child: PageView(
+              controller: _pageController,
+              physics: const BouncingScrollPhysics(),
+              onPageChanged: (i) {
+                if (_tab != i) {
+                  HapticFeedback.selectionClick();
+                  setState(() => _tab = i);
+                }
+                _loadTab(i);
+              },
+              children: [
+                _gridPage(0),
+                _gridPage(1),
+                _categoryPageWidget(),
+                _gridPage(3),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -198,35 +242,42 @@ class _HomePageState extends State<HomePage> {
       decoration: const BoxDecoration(gradient: CopyStyle.headerGradient),
       child: Row(
         children: [
-          const Text(
+          Text(
             '漫屋',
             style: TextStyle(
               fontSize: 19,
               fontWeight: FontWeight.w800,
-              color: Colors.white,
+              color: CopyStyle.titleColor(context),
               letterSpacing: 1,
             ),
           ),
           const Spacer(),
           GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const SearchPage()),
-            ),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const SearchPage())),
             child: Container(
               height: 32,
               padding: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.18),
+                color: CopyStyle.buttonBg,
                 borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: CopyStyle.buttonBorder),
               ),
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(Icons.search, size: 16, color: Colors.white),
-                  SizedBox(width: 5),
+                  Icon(
+                    Icons.search,
+                    size: 16,
+                    color: CopyStyle.subColor(context),
+                  ),
+                  const SizedBox(width: 5),
                   Text(
                     '搜索漫画',
-                    style: TextStyle(fontSize: 12, color: Colors.white),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: CopyStyle.subColor(context),
+                    ),
                   ),
                 ],
               ),
@@ -239,16 +290,39 @@ class _HomePageState extends State<HomePage> {
 
   Widget _tabBar() {
     return Container(
-      color: CopyStyle.headerGradient.colors.last,
-      padding: const EdgeInsets.only(bottom: 2),
-      child: SizedBox(
-        height: 44,
-        child: Row(
-          children: [
-            for (var i = 0; i < _titles.length; i++)
-              Expanded(child: _tabItem(i)),
-          ],
-        ),
+      color: Colors.white,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final w = box.maxWidth / _titles.length;
+          const bar = 22.0;
+          return SizedBox(
+            height: 44,
+            child: Stack(
+              children: [
+                Row(
+                  children: [
+                    for (var i = 0; i < _titles.length; i++)
+                      Expanded(child: _tabItem(i)),
+                  ],
+                ),
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  left: w * _tab + (w - bar) / 2,
+                  bottom: 5,
+                  width: bar,
+                  height: 2.5,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: CopyStyle.brand,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -258,91 +332,54 @@ class _HomePageState extends State<HomePage> {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => _selectTab(index),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            _titles[index],
-            style: TextStyle(
-              fontSize: selected ? 14 : 13,
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
-              color: selected ? Colors.white : Colors.white70,
-            ),
+      child: Center(
+        child: AnimatedDefaultTextStyle(
+          duration: const Duration(milliseconds: 200),
+          style: TextStyle(
+            fontSize: selected ? 14.5 : 13,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+            color: selected
+                ? CopyStyle.titleColor(context)
+                : CopyStyle.subColor(context),
           ),
-          const SizedBox(height: 5),
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            height: 2.5,
-            width: selected ? 22 : 0,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-        ],
+          child: Text(_titles[index]),
+        ),
       ),
     );
   }
 
-  Widget _body() {
-    if (_tab == 2) {
-      return RefreshIndicator(
-        onRefresh: () => _loadCategory(force: true),
-        child: ListView(
-          controller: _scroll,
-          padding: const EdgeInsets.only(bottom: 24),
-          children: [
-            const CopySectionHeader(title: '分类标签'),
-            _tagWrap(),
-            CopySectionHeader(
-              title: '最新更新',
-              trailing: _tag.isEmpty
-                  ? null
-                  : Text(
-                      MwbTag.all
-                          .firstWhere(
-                            (t) => t.slug == _tag,
-                            orElse: () => const MwbTag('', ''),
-                          )
-                          .label,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: CopyStyle.subColor(context),
-                      ),
-                    ),
-            ),
-            _categoryGrid(),
-          ],
-        ),
-      );
-    }
-    final list = _items[_tab] ?? const <Comic>[];
-    final error = _error[_tab];
-    if (list.isEmpty && _loading[_tab] != true && error != null) {
+  Widget _gridPage(int tab) {
+    final list = _items[tab] ?? const <Comic>[];
+    final error = _error[tab];
+    final scroll = _scrolls[tab]!;
+    if (list.isEmpty && _loading[tab] != true && error != null) {
       return CopyErrorHint(
         message: '加载失败：$error',
-        onRetry: () => _loadTab(_tab, force: true),
+        onRetry: () => _loadTab(tab, force: true),
       );
     }
     return RefreshIndicator(
-      onRefresh: () => _loadTab(_tab, force: true),
+      onRefresh: () => _loadTab(tab, force: true),
       child: Column(
         children: [
-          if (_tab == 1) _rankBar(),
+          if (tab == 1) _rankBar(),
           Expanded(
-            child: list.isEmpty && _loading[_tab] == true
+            child: list.isEmpty && _loading[tab] == true
                 ? const Center(child: CircularProgressIndicator())
                 : GridView.builder(
-                    controller: _scroll,
+                    controller: scroll,
+                    physics: const BouncingScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics(),
+                    ),
                     padding: const EdgeInsets.all(CopyStyle.hPad),
                     gridDelegate:
                         const SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: 3,
                           mainAxisSpacing: CopyStyle.gridGap,
                           crossAxisSpacing: CopyStyle.gridGap,
-                          childAspectRatio: 0.54,
+                          childAspectRatio: 0.58,
                         ),
-                    itemCount: list.length + (_loading[_tab] == true ? 1 : 0),
+                    itemCount: list.length + (_loading[tab] == true ? 1 : 0),
                     itemBuilder: (_, i) {
                       if (i >= list.length) {
                         return const Center(
@@ -375,28 +412,29 @@ class _HomePageState extends State<HomePage> {
             GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => _selectRank(i),
-              child: Container(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
                 height: 28,
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: _rank == i
-                      ? CopyStyle.brand.withValues(alpha: 0.14)
-                      : CopyStyle.chipBg(context),
+                      ? CopyStyle.brand.withValues(alpha: 0.08)
+                      : CopyStyle.buttonBg,
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: _rank == i ? CopyStyle.brand : Colors.transparent,
+                    color: _rank == i
+                        ? CopyStyle.brand
+                        : CopyStyle.buttonBorder,
                   ),
                 ),
                 child: Text(
                   labels[i],
                   style: TextStyle(
                     fontSize: 12,
-                    fontWeight: _rank == i
-                        ? FontWeight.w600
-                        : FontWeight.w400,
+                    fontWeight: _rank == i ? FontWeight.w600 : FontWeight.w400,
                     color: _rank == i
-                        ? CopyStyle.brandDeep
+                        ? CopyStyle.titleColor(context)
                         : CopyStyle.subColor(context),
                   ),
                 ),
@@ -405,6 +443,48 @@ class _HomePageState extends State<HomePage> {
             const SizedBox(width: 8),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _categoryPageWidget() {
+    return RefreshIndicator(
+      onRefresh: () => _loadCategory(force: true),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          if (n.metrics.pixels >= n.metrics.maxScrollExtent - 320) {
+            _loadCategory(more: true);
+          }
+          return false;
+        },
+        child: ListView(
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
+          padding: const EdgeInsets.only(bottom: 24),
+          children: [
+            const CopySectionHeader(title: '分类标签'),
+            _tagWrap(),
+            CopySectionHeader(
+              title: '最新更新',
+              trailing: _tag.isEmpty
+                  ? null
+                  : Text(
+                      MwbTag.all
+                          .firstWhere(
+                            (t) => t.slug == _tag,
+                            orElse: () => const MwbTag('', ''),
+                          )
+                          .label,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: CopyStyle.subColor(context),
+                      ),
+                    ),
+            ),
+            _categoryGrid(),
+          ],
+        ),
       ),
     );
   }
@@ -421,7 +501,8 @@ class _HomePageState extends State<HomePage> {
             GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => _selectTag(tag.slug),
-              child: Container(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
                   vertical: 6,
@@ -429,8 +510,13 @@ class _HomePageState extends State<HomePage> {
                 decoration: BoxDecoration(
                   color: _tag == tag.slug
                       ? CopyStyle.brand
-                      : CopyStyle.chipBg(context),
+                      : CopyStyle.buttonBg,
                   borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: _tag == tag.slug
+                        ? CopyStyle.brand
+                        : CopyStyle.buttonBorder,
+                  ),
                 ),
                 child: Text(
                   tag.label.isEmpty ? '全部' : tag.label,
@@ -473,7 +559,7 @@ class _HomePageState extends State<HomePage> {
           crossAxisCount: 3,
           mainAxisSpacing: CopyStyle.gridGap,
           crossAxisSpacing: CopyStyle.gridGap,
-          childAspectRatio: 0.54,
+          childAspectRatio: 0.58,
         ),
         itemCount: _categoryItems.length + (_categoryLoading ? 1 : 0),
         itemBuilder: (_, i) {
