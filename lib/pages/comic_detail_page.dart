@@ -9,7 +9,6 @@ import '../offline/offline_store.dart';
 import '../theme/copy_theme.dart';
 import '../utils/favorites.dart';
 import '../state/auth.dart';
-import '../state/offline_gate.dart';
 import '../utils/history.dart';
 import '../utils/last_viewed.dart';
 import '../widgets/comments_sheet.dart';
@@ -1089,18 +1088,12 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                       ),
                     ),
                     if (kOfflineCacheEnabled)
-                      ValueListenableBuilder<bool>(
-                        valueListenable: OfflineGate.visible,
-                        builder: (context, visible, _) {
-                          if (!visible) return const SizedBox.shrink();
-                          return Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const SizedBox(width: 8),
-                              _buildDownloadButton(),
-                            ],
-                          );
-                        },
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const SizedBox(width: 8),
+                          _buildDownloadButton(),
+                        ],
                       ),
                     const SizedBox(width: 8),
                     SizedBox(

@@ -13,11 +13,9 @@ import '../api/copy_models.dart';
 /// 缓存代码全部集中在 lib/offline/，删掉目录 + 去掉几处接入点即可彻底回滚。
 const bool kOfflineCacheEnabled = true;
 
-/// 详情页「下載」按钮是否显示。
-/// 想暂时藏起来就先置 false（缓存引擎、离线漫画页、已缓存章节的阅读都不受影响），
-/// 以后要恢复只改回 true 即可。
-/// 详情页缓存入口不再用编译期开关，改由「我的」右上角连点三下控制
-/// （见 lib/state/offline_gate.dart）。
+/// 详情页「下載」按钮常显，受上面的 [kOfflineCacheEnabled] 控制；
+/// 想临时藏起来把该常量置 false 即可（缓存引擎、离线漫画页、
+/// 已缓存章节的阅读都不受影响），改回 true 就恢复。
 
 /// 单话缓存任务状态
 enum OfflineTaskStatus { pending, active, done, failed }
