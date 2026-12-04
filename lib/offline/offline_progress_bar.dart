@@ -4,7 +4,7 @@ import '../theme/copy_theme.dart';
 import 'offline_page.dart';
 import 'offline_store.dart';
 
-/// 底部「正在緩存」细浮条：离开详情页后还能看到进度，点它进离线漫画页。
+/// 底部「正在缓存」细浮条：离开详情页后还能看到进度，点它进离线漫画页。
 class OfflineProgressBar extends StatefulWidget {
   const OfflineProgressBar({super.key});
 
@@ -59,7 +59,7 @@ class _OfflineProgressBarState extends State<OfflineProgressBar> {
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                '正在緩存 ${task.comicName} · ${task.chapterName}  $percent%',
+                '正在缓存 ${task.comicName} · ${task.chapterName}  $percent%',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(

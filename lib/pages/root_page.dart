@@ -8,7 +8,7 @@ import 'bookshelf_page.dart';
 import 'home_page.dart';
 import 'profile_page.dart';
 
-/// 底部导航外壳：精選 / 書架 / 我的。
+/// 底部导航外壳：主页 / 收藏 / 我的。
 class RootPage extends StatefulWidget {
   const RootPage({super.key});
 
@@ -54,8 +54,8 @@ class _RootPageState extends State<RootPage> {
             height: 52,
             child: Row(
               children: [
-                _navItem(0, Icons.home_filled, Icons.home_outlined, '精選'),
-                _navItem(1, Icons.menu_book, Icons.menu_book_outlined, '書架'),
+                _navItem(0, Icons.home_filled, Icons.home_outlined, '主页'),
+                _navItem(1, Icons.menu_book, Icons.menu_book_outlined, '收藏'),
                 _navItem(2, Icons.person, Icons.person_outline, '我的'),
               ],
             ),

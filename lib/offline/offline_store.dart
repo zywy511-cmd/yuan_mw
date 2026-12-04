@@ -2,18 +2,17 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../api/copy_api.dart';
-import '../api/copy_models.dart';
+import '../api/mwb_api.dart';
+import '../api/mwb_models.dart';
 
 /// 离线缓存的开关：出问题把这里改回 false，UI 就完全回到纯在线版本。
 /// 缓存代码全部集中在 lib/offline/，删掉目录 + 去掉几处接入点即可彻底回滚。
 const bool kOfflineCacheEnabled = true;
 
-/// 详情页「下載」按钮常显，受上面的 [kOfflineCacheEnabled] 控制；
+/// 详情页「下载」按钮常显，受上面的 [kOfflineCacheEnabled] 控制；
 /// 想临时藏起来把该常量置 false 即可（缓存引擎、离线漫画页、
 /// 已缓存章节的阅读都不受影响），改回 true 就恢复。
 
@@ -164,9 +163,8 @@ class OfflineStore extends ChangeNotifier {
   static const _rootName = 'copymanga_offline';
   static const _manifestName = 'manifest.json';
   static const _imagesPerChapter = 5; // 话内并发
-  static const _timeout = Duration(seconds: 20);
 
-  CopyApi get _api => CopyApi.instance;
+  MwbApi get _api => MwbApi.instance;
 
   final Map<String, OfflineComic> _comics = {};
   final List<OfflineTask> _queue = [];
@@ -182,7 +180,6 @@ class OfflineStore extends ChangeNotifier {
   bool _running = false;
   bool _paused = false;
   OfflineTask? _active;
-  Dio? _dio;
 
   bool get ready => _init;
 
@@ -263,20 +260,6 @@ class OfflineStore extends ChangeNotifier {
       }
     }
     _init = true;
-    if (_root != null) {
-      _dio = Dio(
-        BaseOptions(
-        connectTimeout: _timeout,
-        receiveTimeout: _timeout,
-        sendTimeout: _timeout,
-        headers: {
-          'Referer': 'https://copy3000.com/',
-          'User-Agent': 'COPY/3.1.1',
-        },
-        responseType: ResponseType.bytes,
-        ),
-      );
-    }
     notifyListeners();
   }
 
@@ -515,7 +498,7 @@ class OfflineStore extends ChangeNotifier {
     // 这里重试两轮，再不够就用串行换线重试，别直接把整话跳过。
     final detail = await _loadDetailWithRetry(task);
     final urls = detail.contents;
-    if (urls.isEmpty) throw const HttpException('這壹話沒有圖片');
+    if (urls.isEmpty) throw const HttpException('这壹话没有圖片');
 
     final dir = _chapterDir(task.pathWord, task.chapterUuid);
     if (await dir.exists()) {
@@ -561,7 +544,7 @@ class OfflineStore extends ChangeNotifier {
     } catch (_) {
       // 一张失败整话回滚，别留半套图
       await dir.delete(recursive: true);
-      throw HttpException('下載失敗（$failed 張）');
+      throw HttpException('下载失败（$failed 张）');
     }
 
     final baseName = detail.name.isNotEmpty ? detail.name : task.chapterName;
@@ -623,41 +606,29 @@ class OfflineStore extends ChangeNotifier {
     } catch (e) {
       lastError = e;
     }
-    throw HttpException('章節圖片列表加載失敗：$lastError');
+    throw HttpException('章节圖片列表加载失败：$lastError');
   }
 
   Future<List<int>> _fetchImage(String url) async {
-    final dio = _dio;
-    if (dio == null) throw StateError('離線下載未初始化');
-    var lastError = '';
+    Object? lastError;
     for (var attempt = 0; attempt < 3; attempt++) {
       try {
-        final resp = await dio.get<List<int>>(url);
-        final data = resp.data;
-        if (data == null || data.isEmpty) {
-          lastError = '空資料';
-        } else {
-          final type = (resp.headers.value('content-type') ?? '').toLowerCase();
-          // 线路被拦时返回的是 HTML，别把网页存成 jpg
-          if (type.isNotEmpty && !type.contains('image')) {
-            lastError = '返回了非圖片內容（$type）';
-          } else {
-            return data;
-          }
-        }
+        final data = await _api.imageBytes(url);
+        if (data.isNotEmpty) return data;
+        lastError = '空数据';
       } catch (e) {
-        lastError = '$e';
+        lastError = e;
       }
       await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
     }
-    throw HttpException(lastError.isEmpty ? '下載失敗' : lastError);
+    throw HttpException(lastError == null ? '下载失败' : '下载失败：$lastError');
   }
 
   String _fileName(int index) => index.toString().padLeft(3, '0');
 
   Directory _chapterDir(String pathWord, String chapterUuid) {
     final root = _root;
-    if (root == null) throw StateError('離線緩存目錄未初始化');
+    if (root == null) throw StateError('离线缓存目录未初始化');
     return Directory('${root.path}/comics/$pathWord/$chapterUuid');
   }
 

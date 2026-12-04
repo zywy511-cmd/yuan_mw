@@ -1,10 +1,10 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:flutter/services.dart';
 
-import '../api/copy_models.dart';
+import '../api/mwb_models.dart';
 import '../theme/copy_theme.dart';
+import 'mwb_image.dart';
 
 /// 通用封面图：圆角 + 灰底占位 + 失败图标，避免每个页面各写一份。
 class CopyCover extends StatelessWidget {
@@ -20,30 +20,8 @@ class CopyCover extends StatelessWidget {
   final BoxFit fit;
 
   @override
-  Widget build(BuildContext context) {
-    final bg = CopyStyle.placeholderBg(context);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
-      child: CachedNetworkImage(
-        imageUrl: url,
-        fit: fit,
-        width: double.infinity,
-        height: double.infinity,
-        fadeInDuration: const Duration(milliseconds: 220),
-        fadeOutDuration: const Duration(milliseconds: 120),
-        placeholder: (_, _) => ColoredBox(color: bg),
-        fadeInCurve: Curves.easeOut,
-        errorWidget: (_, _, _) => ColoredBox(
-          color: bg,
-          child: Icon(
-            Icons.broken_image_outlined,
-            size: 22,
-            color: CopyStyle.subColor(context),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      MwbCover(url: url, radius: radius, fit: fit);
 }
 
 /// 热度值格式化：官方用「12.0万」「36.1w」这类写法。
@@ -84,7 +62,7 @@ class CopyComicTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final author = comic.authors.isNotEmpty ? comic.authors.first.name : '';
+    final author = comic.author;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {

@@ -4,11 +4,12 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/copy_theme.dart';
+import '../api/mwb_models.dart';
 import '../pages/reader_page.dart';
 import '../widgets/copy_widgets.dart';
 import 'offline_store.dart';
 
-/// 「離線漫畫」：已缓存的漫画列表 + 正在下载的任务 + 存储管理。
+/// 「离线漫画」：已缓存的漫画列表 + 正在下载的任务 + 存储管理。
 class OfflinePage extends StatefulWidget {
   const OfflinePage({super.key});
 
@@ -47,7 +48,7 @@ class _OfflinePageState extends State<OfflinePage> {
       backgroundColor: CopyStyle.pageBg(context),
       appBar: AppBar(
         backgroundColor: CopyStyle.sectionBg(context),
-        title: const Text('離線漫畫', style: TextStyle(fontSize: 16)),
+        title: const Text('离线漫画', style: TextStyle(fontSize: 16)),
       ),
       body: ListView(
         padding: const EdgeInsets.only(bottom: 24),
@@ -69,7 +70,7 @@ class _OfflinePageState extends State<OfflinePage> {
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    '還沒有緩存的漫畫\n在詳情頁點「下載」就會出現在這裡',
+                    '还没有缓存的漫画\n在详情页点「下载」就会出现在这里',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 12,
@@ -119,7 +120,7 @@ class _OfflinePageState extends State<OfflinePage> {
                 _store.paused ? _store.resume() : _store.pause();
               },
               child: Text(
-                _store.paused ? '繼續緩存' : '暫停緩存',
+                _store.paused ? '继续缓存' : '暂停缓存',
                 style: const TextStyle(fontSize: 12),
               ),
             ),
@@ -147,7 +148,7 @@ class _OfflinePageState extends State<OfflinePage> {
           Row(
             children: [
               Text(
-                '正在緩存',
+                '正在缓存',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -156,7 +157,7 @@ class _OfflinePageState extends State<OfflinePage> {
               ),
               const Spacer(),
               Text(
-                '${tasks.length} 話',
+                '${tasks.length} 话',
                 style: TextStyle(
                   fontSize: 11,
                   color: CopyStyle.subColor(context),
@@ -182,7 +183,7 @@ class _OfflinePageState extends State<OfflinePage> {
                 Text(
                   task.status == OfflineTaskStatus.active
                       ? '${task.completed}/${task.total}'
-                      : '排隊中',
+                      : '排队中',
                   style: TextStyle(
                     fontSize: 11,
                     color: CopyStyle.subColor(context),
@@ -245,7 +246,7 @@ class _OfflinePageState extends State<OfflinePage> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '${comic.chapterCount} 話 · ${copyFormatBytes(comic.bytes)}',
+                    '${comic.chapterCount} 话 · ${copyFormatBytes(comic.bytes)}',
                     style: TextStyle(
                       fontSize: 11,
                       color: CopyStyle.subColor(context),
@@ -360,13 +361,31 @@ class _OfflinePageState extends State<OfflinePage> {
                       Navigator.of(ctx).maybePop();
                       Navigator.of(context).push(
                         MaterialPageRoute(
-                          builder: (_) => ReaderPage(
-                            pathWord: current.pathWord,
-                            chapterUuid: chapter.uuid,
-                            chapterName: chapter.name,
-                            comicName: current.name,
-                            offlineOnly: true,
-                          ),
+                          builder: (_) {
+                            final chapters = current.chapters.values
+                                .toList()
+                              ..sort((a, b) => a.index.compareTo(b.index));
+                            final idx = chapters.indexWhere(
+                              (c) => c.uuid == chapter.uuid,
+                            );
+                            return ReaderPage(
+                              comic: Comic(
+                                id: current.pathWord,
+                                title: current.name,
+                                cover: current.cover,
+                              ),
+                              chapters: [
+                                for (final c in chapters)
+                                  Chapter(
+                                    uuid: c.uuid,
+                                    index: c.index,
+                                    name: c.name,
+                                    size: c.pageCount,
+                                  ),
+                              ],
+                              index: idx < 0 ? 0 : idx,
+                            );
+                          },
                         ),
                       );
                     },
@@ -375,14 +394,14 @@ class _OfflinePageState extends State<OfflinePage> {
                       style: const TextStyle(fontSize: 13),
                     ),
                     subtitle: Text(
-                      '${chapter.pageCount} 頁 · ${copyFormatBytes(chapter.bytes)}',
+                      '${chapter.pageCount} 页 · ${copyFormatBytes(chapter.bytes)}',
                       style: const TextStyle(fontSize: 11),
                     ),
                     trailing: IconButton(
                       icon: const Icon(Icons.delete_outline, size: 18),
                       onPressed: () async {
                         final ok = await _confirm(
-                          '刪除「${chapter.name}」的緩存？',
+                          '删除「${chapter.name}」的缓存？',
                         );
                         if (!ok) return;
                         await OfflineStore.instance.deleteChapter(
@@ -415,7 +434,7 @@ class _OfflinePageState extends State<OfflinePage> {
           ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('刪除'),
+            child: const Text('删除'),
           ),
         ],
       ),
@@ -424,13 +443,13 @@ class _OfflinePageState extends State<OfflinePage> {
   }
 
   Future<void> _confirmDeleteComic(OfflineComic comic) async {
-    final ok = await _confirm('刪除「${comic.name}」的全部緩存？');
+    final ok = await _confirm('删除「${comic.name}」的全部缓存？');
     if (!ok) return;
     await OfflineStore.instance.deleteComic(comic.pathWord);
   }
 
   Future<void> _confirmClearAll() async {
-    final ok = await _confirm('清空全部離線緩存？此操作不可恢復');
+    final ok = await _confirm('清空全部离线缓存？此操作不可恢复');
     if (!ok) return;
     await OfflineStore.instance.clearAll();
   }

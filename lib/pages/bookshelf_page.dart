@@ -1,15 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../api/copy_models.dart';
+import '../api/mwb_models.dart';
 import '../state/auth.dart';
 import '../theme/copy_theme.dart';
 import '../utils/favorites.dart';
 import '../widgets/copy_widgets.dart';
 import 'comic_detail_page.dart';
-import 'history_page.dart';
 import 'login_page.dart';
 
-/// 书架：登录后才可用；未登录显示「未登录」并引导去登录。
+/// 收藏：漫屋吧账号的收藏列表。
 class BookshelfPage extends StatefulWidget {
   const BookshelfPage({super.key});
 
@@ -19,195 +18,199 @@ class BookshelfPage extends StatefulWidget {
 
 class _BookshelfPageState extends State<BookshelfPage> {
   List<Comic> _items = const [];
-  bool _loading = true;
+  bool _loading = false;
+  bool _loaded = false;
+  Object? _error;
 
   @override
   void initState() {
     super.initState();
-    Auth.instance.addListener(_onAuthChanged);
-    // 详情页收藏/取消收藏后自动刷新，不用手动点刷新或重进页面
-    Favorites.changes.addListener(_onFavoritesChanged);
-    _load();
+    Auth.instance.addListener(_onAuth);
+    Favorites.changes.addListener(_onFavChanged);
+    if (Auth.instance.loggedIn) _load();
   }
 
   @override
   void dispose() {
-    Auth.instance.removeListener(_onAuthChanged);
-    Favorites.changes.removeListener(_onFavoritesChanged);
+    Auth.instance.removeListener(_onAuth);
+    Favorites.changes.removeListener(_onFavChanged);
     super.dispose();
   }
 
-  /// 收藏变化：静默刷新，保留当前列表直到新数据回来，避免整页闪白。
-  void _onFavoritesChanged() {
-    if (!mounted || !Auth.instance.loggedIn) return;
-    _load(silent: true);
-  }
-
-  /// 登录 / 退出 / 换账号：书架重新从账号拉取。
-  void _onAuthChanged() {
+  void _onAuth() {
     if (!mounted) return;
-    setState(() => _loading = true);
-    _load();
-  }
-
-  Object? _error;
-
-  /// 书架完全取自账号：登录 / 换账号都会重新拉一遍服务端收藏。
-  ///
-  /// [silent] 为 true 时不进 loading 态，用于收藏后的后台刷新。
-  Future<void> _load({bool silent = false}) async {
     if (!Auth.instance.loggedIn) {
-      if (!mounted) return;
       setState(() {
         _items = const [];
-        _loading = false;
-        _error = null;
+        _loaded = false;
+      });
+    } else {
+      _load();
+    }
+  }
+
+  void _onFavChanged() {
+    if (!mounted) return;
+    if (Auth.instance.loggedIn) _load(silent: true);
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (!Auth.instance.loggedIn) {
+      setState(() {
+        _items = const [];
+        _loaded = true;
       });
       return;
     }
-    if (!silent && !_loading) setState(() => _loading = true);
+    if (_loading) return;
+    setState(() {
+      _loading = true;
+      if (!silent) _error = null;
+    });
     try {
-      final items = await Favorites.load();
+      final list = await Favorites.load();
       if (!mounted) return;
       setState(() {
-        _items = items;
+        _items = list;
         _loading = false;
+        _loaded = true;
         _error = null;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
+        _loaded = true;
         _error = e;
       });
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: Auth.instance,
-      builder: (context, _) {
-        final loggedIn = Auth.instance.loggedIn;
-        return Scaffold(
-          backgroundColor: CopyStyle.pageBg(context),
-          appBar: AppBar(
-            title: const Text('我的書架'),
-            actions: [
-              IconButton(
-                tooltip: '瀏覽記錄',
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const HistoryPage()),
-                ),
-                icon: const Icon(Icons.history),
-              ),
-              if (loggedIn)
-                IconButton(
-                  tooltip: '刷新',
-                  onPressed: () => _load(),
-                  icon: const Icon(Icons.refresh),
-                ),
-            ],
-          ),
-          body: loggedIn ? _buildShelf(context) : _buildLoggedOut(context),
-        );
-      },
+  Future<void> _openLogin() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const LoginPage()),
     );
   }
 
-  Widget _buildLoggedOut(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.lock_outline,
-            size: 42,
-            color: CopyStyle.subColor(context),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            '未登錄',
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: CopyStyle.pageBg(context),
+      appBar: AppBar(
+        title: const Text('收藏'),
+        actions: [
+          if (Auth.instance.loggedIn)
+            IconButton(
+              onPressed: () => _load(),
+              icon: Icon(
+                Icons.refresh,
+                size: 19,
+                color: CopyStyle.titleColor(context),
+              ),
+            ),
+        ],
+      ),
+      body: !Auth.instance.loggedIn
+          ? _loginHint()
+          : RefreshIndicator(
+              onRefresh: () => _load(),
+              child: _content(),
+            ),
+    );
+  }
+
+  Widget _loginHint() {
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        const SizedBox(height: 60),
+        Icon(
+          Icons.collections_bookmark_outlined,
+          size: 54,
+          color: CopyStyle.subColor(context),
+        ),
+        const SizedBox(height: 14),
+        Center(
+          child: Text(
+            '登录后即可看到你的收藏',
             style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
+              fontSize: 14,
               color: CopyStyle.titleColor(context),
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            '登錄後才能收藏漫畫',
+        ),
+        const SizedBox(height: 8),
+        Center(
+          child: Text(
+            '收藏保存在漫屋吧账号里，换设备登录也在',
             style: TextStyle(
               fontSize: 12,
               color: CopyStyle.subColor(context),
             ),
           ),
-          const SizedBox(height: 18),
-          SizedBox(
-            width: 150,
+        ),
+        const SizedBox(height: 20),
+        Center(
+          child: SizedBox(
+            width: 160,
             height: 40,
             child: FilledButton(
-              onPressed: () async {
-                final ok = await Navigator.of(context).push<bool>(
-                  MaterialPageRoute(builder: (_) => const LoginPage()),
-                );
-                if (ok == true) _load();
-              },
+              onPressed: _openLogin,
               style: FilledButton.styleFrom(
                 backgroundColor: CopyStyle.brand,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(4),
                 ),
               ),
-              child: const Text('去登錄'),
+              child: const Text('登录 / 注册', style: TextStyle(fontSize: 13)),
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
-  Widget _buildShelf(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
+  Widget _content() {
+    if (!_loaded && _loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_items.isEmpty && _error != null) {
+      return CopyErrorHint(
+        message: '加载失败：$_error',
+        onRetry: () => _load(),
+      );
+    }
+    if (_items.isEmpty) {
       return ListView(
-        children: [
-          CopyErrorHint(
-            message: '書架加載失敗：$_error',
-            onRetry: () {
-              setState(() => _loading = true);
-              _load();
-            },
-          ),
+        children: const [
+          SizedBox(height: 70),
+          CopyEmptyHint(text: '还没有收藏，去详情页点个星吧'),
         ],
       );
     }
-    return _items.isEmpty
-        ? const CopyEmptyHint(text: '收藏的漫畫會出現在這裡')
-        : GridView.builder(
-            padding: const EdgeInsets.all(CopyStyle.hPad),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              mainAxisSpacing: CopyStyle.gridGap,
-              crossAxisSpacing: CopyStyle.gridGap,
-              childAspectRatio: 0.56,
+    return GridView.builder(
+      padding: const EdgeInsets.all(CopyStyle.hPad),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        mainAxisSpacing: CopyStyle.gridGap,
+        crossAxisSpacing: CopyStyle.gridGap,
+        childAspectRatio: 0.54,
+      ),
+      itemCount: _items.length,
+      itemBuilder: (_, i) {
+        final comic = _items[i];
+        return CopyComicTile(
+          comic: comic,
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => ComicDetailPage(
+                comicId: comic.id,
+                initial: comic,
+              ),
             ),
-            itemCount: _items.length,
-            itemBuilder: (_, i) => CopyComicTile(
-              comic: _items[i],
-              onTap: () async {
-                await Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => ComicDetailPage(
-                      pathWord: _items[i].pathWord,
-                      initialComic: _items[i],
-                    ),
-                  ),
-                );
-                _load();
-              },
-            ),
-          );
+          ),
+        );
+      },
+    );
   }
-
 }

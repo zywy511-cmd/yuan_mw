@@ -1,5 +1,5 @@
-name: copymanga
-description: "拷貝漫畫 iOS 版"
+name: yuan_mw
+description: "漫屋 iOS 版（漫屋吧源）"
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -14,8 +14,7 @@ dependencies:
   cupertino_icons: ^1.0.8
   crypto: ^3.0.3
   dio: ^5.8.0+1
-  cached_network_image: ^3.4.1
-  flutter_cache_manager: ^3.4.1
+  pointycastle: ^3.9.1
   shared_preferences: ^2.3.0
   path_provider: ^2.1.4
 

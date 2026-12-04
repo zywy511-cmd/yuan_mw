@@ -1,0 +1,750 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:pointycastle/export.dart' as pc;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'mwb_models.dart';
+
+class MwbApiException implements Exception {
+  MwbApiException(this.message, {this.code});
+
+  final String message;
+  final int? code;
+
+  @override
+  String toString() => message;
+}
+
+/// 漫屋吧（manwabb）接口客户端。
+///
+/// * 站点域名可在多个备用域名间自动检测，选中后写进 SharedPreferences
+/// * 统一信封 `{code, msg, data}`，`code != 200` 视为失败
+/// * 章节图片是 AES-256-CBC（key 固定，IV 为密文前 16 字节）加密的 webp，
+///   取图时先解密再交给渲染层
+class MwbApi {
+  MwbApi._();
+
+  static MwbApi instance = MwbApi._();
+
+  /// 备选站点，按顺序探测；第一个能返回正常首页的就被选中。
+  static const hosts = <String>[
+    'manwabb.cc',
+    'manwadz.cc',
+    'manwacn.cc',
+    'manwayy.cc',
+    'manwali.cc',
+    'manwaye.cc',
+    'manwalu.cc',
+    'mwmw.cc',
+  ];
+
+  static const _ua =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+
+  /// 图片解密参数（与插件 mwb.ts 一致）。
+  static const _imageKey = '0B6666A0-BB59-1381-B746-a0E4C9AC';
+
+  static const _prefsHost = 'mwb_host_v1';
+  static const _prefsToken = 'mwb_token_v1';
+  static const _prefsUser = 'mwb_user_v1';
+  static const _prefsAvatar = 'mwb_avatar_v1';
+
+  final Dio _dio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 12),
+      receiveTimeout: const Duration(seconds: 25),
+      sendTimeout: const Duration(seconds: 15),
+      headers: {
+        'User-Agent': _ua,
+        'Accept': 'application/json',
+        'Referer': 'https://manwabb.cc/',
+      },
+      responseType: ResponseType.plain,
+      validateStatus: (_) => true,
+    ),
+  );
+
+  String _host = hosts.first;
+  String _token = '';
+  String _userName = '';
+  String _nickname = '';
+  String _avatar = '';
+  String _userId = '';
+
+  String get host => _host;
+  bool get loggedIn => _token.isNotEmpty;
+  String get userName => _nickname.isNotEmpty ? _nickname : _userName;
+  String get nickname => _nickname;
+  String get avatar => _avatar;
+
+  String get _base => 'https://$_host/api';
+
+  // ── 启动与域名 ──────────────────────────────────────────────────
+
+  Future<void> restore() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_prefsHost);
+      if (saved != null && saved.trim().isNotEmpty) {
+        _host = saved.trim();
+      }
+      _token = prefs.getString(_prefsToken) ?? '';
+      _userName = prefs.getString(_prefsUser) ?? '';
+      _nickname = prefs.getString('${_prefsUser}_nick') ?? '';
+      _avatar = prefs.getString(_prefsAvatar) ?? '';
+      _userId = prefs.getString('${_prefsUser}_uid') ?? '';
+    } catch (_) {
+      // 读不到就当未登录
+    }
+    // 后台探测一次，选中的域名和服务端不一致时自动纠正
+    unawaited(detectHost());
+  }
+
+  /// 依次探测备用域名，写入 SharedPreferences。
+  Future<String> detectHost() async {
+    for (final h in hosts) {
+      try {
+        final res = await _dio.get<dynamic>(
+          'https://$h/api/home',
+          queryParameters: {
+            'page': 1,
+            'pageSize': 1,
+            'type': 'comic',
+            'rankType': 0,
+            'flag': 'true',
+          },
+        );
+        final body = _decodeBody(res.data);
+        if (body != null && mwbInt(body['code']) == 200) {
+          if (h != _host) {
+            _host = h;
+            unawaited(_saveHost());
+          }
+          return h;
+        }
+      } catch (_) {
+        // 换下一个
+      }
+    }
+    return _host;
+  }
+
+  Future<void> _saveHost() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefsHost, _host);
+    } catch (_) {}
+  }
+
+  // ── 底层请求 ────────────────────────────────────────────────────
+
+  Map<String, dynamic>? _decodeBody(dynamic raw) {
+    dynamic data = raw;
+    if (data is String) {
+      final t = data.trim();
+      if (t.isEmpty) return null;
+      try {
+        data = jsonDecode(t);
+      } catch (_) {
+        return null;
+      }
+    }
+    if (data is Map) return Map<String, dynamic>.from(data);
+    return null;
+  }
+
+  Future<Map<String, dynamic>> _request(
+    String path, {
+    Map<String, dynamic>? query,
+    Map<String, dynamic>? body,
+    String method = 'GET',
+    bool auth = false,
+    Duration? timeout,
+  }) async {
+    final headers = <String, String>{};
+    if (auth && _token.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $_token';
+    }
+    if (body != null) headers['Content-Type'] = 'application/json';
+    try {
+      final res = await _dio.request<dynamic>(
+        '$_base$path',
+        queryParameters: query,
+        data: body == null ? null : jsonEncode(body),
+        options: Options(
+          method: method,
+          headers: headers,
+          sendTimeout: timeout,
+          receiveTimeout: timeout,
+        ),
+      );
+      if (res.statusCode == 401) {
+        _clearAuthMemory();
+        throw MwbApiException('登录已过期，请重新登录', code: 401);
+      }
+      final data = _decodeBody(res.data);
+      if (data == null) {
+        throw MwbApiException('接口返回异常（HTTP ${res.statusCode}）');
+      }
+      final code = mwbInt(data['code']);
+      if (code != 200) {
+        final msg = mwbStr(data['msg']).trim();
+        throw MwbApiException(
+          msg.isNotEmpty ? msg : '接口异常（code=$code）',
+          code: code,
+        );
+      }
+      return data;
+    } on DioException catch (e) {
+      throw MwbApiException('网络请求失败：${e.message ?? e.type.name}');
+    }
+  }
+
+  Map<String, dynamic> _data(Map<String, dynamic> body) {
+    final d = body['data'];
+    if (d is Map) return Map<String, dynamic>.from(d);
+    return <String, dynamic>{};
+  }
+
+  // ── 列表（首页 / 分类 / 搜索） ─────────────────────────────────
+
+  static const _typeKeys = <String, String>{
+    'comic': 'comicList',
+    'xuanhuan': 'xuanhuanList',
+    'gufeng': 'gufengList',
+    'xiaoyuan': 'xiaoyuanList',
+    'vip': 'vipList',
+  };
+
+  /// 首页栏目：每页固定 6 条（服务端限制），[page] 从 1 开始，最多 20 页。
+  Future<({List<Comic> list, int total})> homeList({
+    required String type,
+    int rank = 0,
+    int page = 1,
+  }) async {
+    final body = await _request(
+      '/home',
+      query: {
+        'page': page,
+        'pageSize': 12,
+        'type': type,
+        'rankType': rank,
+        'flag': 'true',
+      },
+    );
+    final data = _data(body);
+    final key = _typeKeys[type] ?? 'comicList';
+    final raw = data[key];
+    final items = raw is List
+        ? raw
+              .whereType<Map>()
+              .map((e) => Comic.fromListItem(Map<String, dynamic>.from(e)))
+              .where((c) => c.id.isNotEmpty && c.title.isNotEmpty)
+              .toList()
+        : <Comic>[];
+    return (list: items, total: mwbInt(data['total']));
+  }
+
+  /// 分类列表：POST /cate/{tag}，每页 [pageSize] 条，有真实 total。
+  Future<({List<Comic> list, int total})> categoryList({
+    String tag = '',
+    int page = 1,
+    int pageSize = 12,
+  }) async {
+    final body = await _request(
+      '/cate/${tag.isEmpty ? 'comic' : tag}',
+      method: 'POST',
+      body: {
+        'page': {'page': page, 'pageSize': pageSize},
+        'category': tag.isEmpty ? 'comic' : 'comic',
+        'sort': 0,
+        'comic': {
+          'status': -1,
+          'day': 0,
+          'tag': '',
+          'level': 0,
+          'areaId': 0,
+        },
+        'video': {
+          'year': 0,
+          'typeId': 0,
+          'typeId1': 0,
+          'area': '',
+          'lang': '',
+          'status': -1,
+          'day': 0,
+        },
+        'novel': {'status': -1, 'day': 0, 'sortId': 0, 'level': 0},
+      },
+    );
+    final data = _data(body);
+    final raw = data['list'];
+    final items = raw is List
+        ? raw
+              .whereType<Map>()
+              .map((e) => Comic.fromListItem(Map<String, dynamic>.from(e)))
+              .where((c) => c.id.isNotEmpty && c.title.isNotEmpty)
+              .toList()
+        : <Comic>[];
+    return (list: items, total: mwbInt(data['total']));
+  }
+
+  Future<({List<Comic> list, int total})> search(
+    String keyword, {
+    int page = 1,
+    int pageSize = 24,
+  }) async {
+    final body = await _request(
+      '/search',
+      query: {
+        'keyword': keyword,
+        'type': 'mh',
+        'page': page,
+        'pageSize': pageSize,
+      },
+    );
+    final data = _data(body);
+    final raw = data['list'];
+    final items = raw is List
+        ? raw
+              .whereType<Map>()
+              .map((e) => Comic.fromListItem(Map<String, dynamic>.from(e)))
+              .where((c) => c.id.isNotEmpty && c.title.isNotEmpty)
+              .toList()
+        : <Comic>[];
+    return (list: items, total: mwbInt(data['total']));
+  }
+
+  // ── 详情与章节 ─────────────────────────────────────────────────
+
+  Future<Comic> comicDetail(String id) async {
+    final body = await _request('/comic/${Uri.encodeComponent(id)}');
+    return Comic.fromDetail(_data(body));
+  }
+
+  /// 全部章节（按 sortId 升序）。
+  Future<List<Chapter>> chapters(String comicId) async {
+    final first = await _request(
+      '/comic/chapter',
+      query: {'comicId': comicId, 'page': 1, 'pageSize': 1},
+    );
+    final total = mwbInt((first['pagination'] is Map)
+        ? (first['pagination'] as Map)['total']
+        : 0);
+    if (total <= 0) return const [];
+    final all = await _request(
+      '/comic/chapter',
+      query: {'comicId': comicId, 'page': 1, 'pageSize': total},
+    );
+    final raw = all['data'];
+    if (raw is! List) return const [];
+    final list = raw
+        .whereType<Map>()
+        .map((e) => Chapter.fromJson(Map<String, dynamic>.from(e)))
+        .where((c) => c.uuid.isNotEmpty)
+        .toList();
+    list.sort((a, b) => a.index == b.index ? 0 : (a.index < b.index ? -1 : 1));
+    // 同名同序号的重复章节去掉（站点偶尔会挂重复）
+    final seen = <String>{};
+    return list.where((c) => seen.add('${c.index}|${c.name}')).toList();
+  }
+
+  /// 一话的图片地址（[pageSize] 一次最多 100 张）。
+  Future<List<String>> chapterImageUrls(String chapterId) async {
+    final body = await _request(
+      '/comic/image/${Uri.encodeComponent(chapterId)}',
+      query: {'page': 1, 'page_size': 1},
+    );
+    final data = _data(body);
+    final pagination = data['pagination'] is Map
+        ? Map<String, dynamic>.from(data['pagination'] as Map)
+        : const <String, dynamic>{};
+    final total = mwbInt(pagination['total']);
+    if (total <= 0) return const [];
+    final pageSize = total.clamp(1, 100);
+    final first = await _request(
+      '/comic/image/${Uri.encodeComponent(chapterId)}',
+      query: {'page': 1, 'page_size': pageSize},
+    );
+    final firstData = _data(first);
+    final pages = mwbInt(
+      (firstData['pagination'] is Map)
+          ? (firstData['pagination'] as Map)['total_pages']
+          : 1,
+    );
+    final urls = <String>[];
+    void take(Map<String, dynamic> d) {
+      final raw = d['images'];
+      if (raw is! List) return;
+      for (final e in raw) {
+        if (e is Map) {
+          final u = mwbStr(e['url']).trim();
+          if (u.isNotEmpty) urls.add(u);
+        }
+      }
+    }
+
+    take(firstData);
+    for (var p = 2; p <= (pages <= 0 ? 1 : pages); p++) {
+      final body = await _request(
+        '/comic/image/${Uri.encodeComponent(chapterId)}',
+        query: {'page': p, 'page_size': pageSize},
+      );
+      take(_data(body));
+    }
+    return urls;
+  }
+
+  /// 阅读器/离线下载统一入口：给漫画 id + 话 id，返回带图片地址的章节详情。
+  Future<ChapterDetail> chapter(
+    String comicId,
+    String chapterId, {
+    String comicName = '',
+    String chapterName = '',
+    int index = 0,
+  }) async {
+    final urls = await chapterImageUrls(chapterId);
+    return ChapterDetail(
+      uuid: chapterId,
+      name: chapterName,
+      index: index,
+      contents: urls,
+      comicName: comicName,
+      comicPathWord: comicId,
+    );
+  }
+
+  Future<ChapterDetail> chapterRetry(
+    String comicId,
+    String chapterId, {
+    String comicName = '',
+    String chapterName = '',
+    int index = 0,
+  }) async {
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    return chapter(
+      comicId,
+      chapterId,
+      comicName: comicName,
+      chapterName: chapterName,
+      index: index,
+    );
+  }
+
+  // ── 图片（下载 + 解密） ────────────────────────────────────────
+
+  /// 拉一张章节图片，返回已解密的字节。
+  Future<Uint8List> imageBytes(String url) async {
+    final res = await _dio.get<List<int>>(
+      url,
+      options: Options(
+        responseType: ResponseType.bytes,
+        headers: {
+          'User-Agent': _ua,
+          'Referer': 'https://$_host/',
+          'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
+        },
+        receiveTimeout: const Duration(seconds: 30),
+      ),
+    );
+    final raw = Uint8List.fromList(res.data ?? const <int>[]);
+    if (raw.isEmpty) throw MwbApiException('图片为空：$url');
+    return decryptImage(raw);
+  }
+
+  /// 图片解密；已经是正常图片（jpeg/png/gif/webp/bmp）时原样返回。
+  static Uint8List decryptImage(Uint8List raw) {
+    if (_isImage(raw) || raw.length < 32) return raw;
+    try {
+      final iv = raw.sublist(0, 16);
+      final cipherText = raw.sublist(16);
+      final cipher = pc.CBCBlockCipher(pc.AESEngine())
+        ..init(
+          false,
+          pc.ParametersWithIV(pc.KeyParameter(utf8.encode(_imageKey)), iv),
+        );
+      final out = Uint8List(cipherText.length);
+      for (var off = 0; off < cipherText.length; off += 16) {
+        cipher.processBlock(cipherText, off, out, off);
+      }
+      // 去 PKCS7
+      final pad = out.isNotEmpty ? out.last : 0;
+      if (pad >= 1 && pad <= 16 && out.length >= pad) {
+        final stripped = Uint8List.sublistView(out, 0, out.length - pad);
+        if (_isImage(stripped)) return stripped;
+      }
+      if (_isImage(out)) return out;
+    } catch (_) {
+      // 解密失败就原样返回，交给图片解码报错
+    }
+    return raw;
+  }
+
+  static bool _isImage(Uint8List b) {
+    if (b.length < 12) return false;
+    final isJpeg = b[0] == 0xFF && b[1] == 0xD8;
+    final isPng = b[0] == 0x89 && b[1] == 0x50;
+    final isGif = b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46;
+    final isBmp = b[0] == 0x42 && b[1] == 0x4D;
+    final isWebp =
+        b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46;
+    return isJpeg || isPng || isGif || isBmp || isWebp;
+  }
+
+  // ── 账号 ───────────────────────────────────────────────────────
+
+  Future<({String imageBase64, String captchaId})> captcha() async {
+    final body = await _request('/user/captcha');
+    final src = body['data'] is Map
+        ? Map<String, dynamic>.from(body['data'] as Map)
+        : body;
+    final img = mwbStr(src['img']).trim();
+    final id = mwbStr(src['captchaId']).trim();
+    if (img.isEmpty || id.isEmpty) {
+      throw MwbApiException('验证码加载失败');
+    }
+    return (imageBase64: img, captchaId: id);
+  }
+
+  Future<Map<String, dynamic>> login(String username, String password) async {
+    final body = await _request(
+      '/user/login',
+      method: 'POST',
+      body: {'username': username, 'password': password},
+    );
+    return _applyAuth(_data(body), username, '');
+  }
+
+  Future<void> register({
+    required String username,
+    required String password,
+    required String captchaId,
+    required String captchaCode,
+    String email = '',
+    String nickname = '',
+  }) async {
+    final payload = <String, dynamic>{
+      'username': username,
+      'password': password,
+      'captchaId': captchaId,
+      'captchaCode': captchaCode,
+    };
+    if (email.isNotEmpty) payload['email'] = email;
+    if (nickname.isNotEmpty) payload['nickname'] = nickname;
+    final body = await _request(
+      '/user/register',
+      method: 'POST',
+      body: payload,
+    );
+    _applyAuth(_data(body), username, nickname);
+  }
+
+  /// 解析登录/注册返回的 token，写进内存和本地。
+  Map<String, dynamic> _applyAuth(
+    Map<String, dynamic> data,
+    String fallbackName,
+    String fallbackNick,
+  ) {
+    final nested = data['data'] is Map
+        ? Map<String, dynamic>.from(data['data'] as Map)
+        : const <String, dynamic>{};
+    final token = mwbStr(
+      mwbStr(nested['token']).isEmpty ? data['token'] : nested['token'],
+    ).trim();
+    if (token.isEmpty) {
+      throw MwbApiException('登录失败：未获取到 token');
+    }
+    _token = token;
+    _userId = mwbStr(
+      mwbStr(nested['userId']).isEmpty
+          ? mwbStr(data['userId']).isEmpty
+                ? nested['user_id']
+                : data['userId']
+          : nested['userId'],
+    );
+    _nickname = mwbStr(
+      mwbStr(nested['nickname']).isEmpty ? data['nickname'] : nested['nickname'],
+    ).trim().isEmpty
+        ? fallbackNick
+        : mwbStr(
+            mwbStr(nested['nickname']).isEmpty
+                ? data['nickname']
+                : nested['nickname'],
+          ).trim();
+    _avatar = mwbStr(
+      mwbStr(nested['avatar']).isEmpty ? data['avatar'] : nested['avatar'],
+    ).trim();
+    _userName = fallbackName.isNotEmpty
+        ? fallbackName
+        : mwbStr(
+            mwbStr(nested['username']).isEmpty
+                ? data['username']
+                : nested['username'],
+          ).trim();
+    unawaited(_saveAuth());
+    return {...data, 'token': token, 'userId': _userId, 'nickname': _nickname};
+  }
+
+  Future<void> _saveAuth() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefsToken, _token);
+      await prefs.setString(_prefsUser, _userName);
+      await prefs.setString('${_prefsUser}_nick', _nickname);
+      await prefs.setString('${_prefsUser}_uid', _userId);
+      await prefs.setString(_prefsAvatar, _avatar);
+    } catch (_) {}
+  }
+
+  Future<void> refreshProfile() async {
+    if (!loggedIn) return;
+    try {
+      final body = await _request('/user/info', auth: true);
+      final data = body['data'] is Map
+          ? Map<String, dynamic>.from(body['data'] as Map)
+          : body;
+      final nick = mwbStr(data['nickname']).trim();
+      final name = mwbStr(data['username']).trim();
+      final avatar = mwbStr(data['avatar']).trim();
+      if (nick.isNotEmpty) _nickname = nick;
+      if (name.isNotEmpty) _userName = name;
+      if (avatar.isNotEmpty) _avatar = avatar;
+      await _saveAuth();
+    } catch (_) {
+      // 资料补全失败无所谓
+    }
+  }
+
+  Future<void> logout() async {
+    _clearAuthMemory();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_prefsToken);
+      await prefs.remove(_prefsUser);
+      await prefs.remove('${_prefsUser}_nick');
+      await prefs.remove('${_prefsUser}_uid');
+      await prefs.remove(_prefsAvatar);
+    } catch (_) {}
+  }
+
+  void _clearAuthMemory() {
+    _token = '';
+    _userName = '';
+    _nickname = '';
+    _avatar = '';
+    _userId = '';
+  }
+
+  // ── 收藏 ───────────────────────────────────────────────────────
+
+  Future<bool> isFavorite(String comicId) async {
+    if (!loggedIn) return false;
+    try {
+      final body = await _request(
+        '/user/favorite/check',
+        query: {'comic_id': comicId},
+        auth: true,
+      );
+      final d = body['data'];
+      if (d is bool) return d;
+      if (d is num) return d != 0;
+      if (d is Map) {
+        for (final key in ['isFavorite', 'favorite', 'collected', 'ok']) {
+          if (d[key] is bool) return d[key] as bool;
+          if (d[key] is num) return (d[key] as num) != 0;
+        }
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> favoriteAdd(String comicId) => _favoriteOp('add', comicId);
+
+  Future<void> favoriteRemove(String comicId) => _favoriteOp('delete', comicId);
+
+  Future<void> _favoriteOp(String op, String comicId) async {
+    if (!loggedIn) throw MwbApiException('请先登录漫屋吧账号');
+    // 站点只接受表单（application/x-www-form-urlencoded）
+    try {
+      final res = await _dio.post<dynamic>(
+        '$_base/user/favorite/$op',
+        data: 'comic_id=${Uri.encodeQueryComponent(comicId)}&category_id=0',
+        options: Options(
+          headers: {
+            'Authorization': 'Bearer $_token',
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+        ),
+      );
+      final body = _decodeBody(res.data);
+      final code = mwbInt(body?['code']);
+      if (code != 200) {
+        throw MwbApiException(
+          mwbStr(body?['msg']).trim().isEmpty
+              ? '收藏操作失败（code=$code）'
+              : mwbStr(body?['msg']).trim(),
+        );
+      }
+    } on DioException catch (e) {
+      throw MwbApiException('收藏操作失败：${e.message ?? e.type.name}');
+    }
+  }
+
+  /// 账号收藏列表。返回结构在不同域名下略有差异，这里做兼容解析。
+  Future<({List<Comic> list, int total})> favorites({
+    int page = 1,
+    int pageSize = 20,
+  }) async {
+    if (!loggedIn) return (list: const <Comic>[], total: 0);
+    final body = await _request(
+      '/user/favorites',
+      query: {'page': page, 'page_size': pageSize},
+      auth: true,
+    );
+    final data = body['data'];
+    List<dynamic> raw = const [];
+    int total = 0;
+    Map<String, dynamic> container = const {};
+    if (data is List) {
+      raw = data;
+    } else if (data is Map) {
+      container = Map<String, dynamic>.from(data);
+      for (final key in ['list', 'items', 'data', 'rows']) {
+        final v = container[key];
+        if (v is List) {
+          raw = v;
+          break;
+        }
+      }
+    }
+    total = mwbInt(container['total']);
+    if (total == 0) {
+      final pg = container['pagination'];
+      if (pg is Map) total = mwbInt(pg['total']);
+    }
+    final items = raw
+        .whereType<Map>()
+        .map((e) {
+          final m = Map<String, dynamic>.from(e);
+          // 收藏条目可能把漫画信息包在 comic / comicInfo 里
+          for (final key in ['comic', 'comicInfo', 'comic_info']) {
+            if (m[key] is Map) {
+              return Comic.fromListItem(
+                Map<String, dynamic>.from(m[key] as Map),
+              );
+            }
+          }
+          return Comic.fromListItem(m);
+        })
+        .where((c) => c.id.isNotEmpty && c.title.isNotEmpty)
+        .toList();
+    if (total == 0) total = items.length;
+    return (list: items, total: total);
+  }
+}

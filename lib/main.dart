@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'api/copy_api.dart';
+import 'api/mwb_api.dart';
 import 'offline/offline_store.dart';
 import 'pages/root_page.dart';
 import 'state/auth.dart';
@@ -24,17 +24,16 @@ class _CopyMangaAppState extends State<CopyMangaApp> {
   @override
   void initState() {
     super.initState();
-    // 先恢复上次跑通的线路，再后台刷新线路池与版本号；全部失败也静默。
+    // 先恢复登录态与上次选中的站点，再后台探测可用域名。
     Auth.instance.restoreSession().then((_) {
-      CopyApi.instance.refreshAppVersion();
-      CopyApi.instance.refreshDomains();
+      MwbApi.instance.detectHost();
     });
   }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: '拷貝漫畫',
+      title: '漫屋',
       debugShowCheckedModeBanner: false,
       theme: buildCopyTheme(Brightness.light),
       darkTheme: buildCopyTheme(Brightness.dark),

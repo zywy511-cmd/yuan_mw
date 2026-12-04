@@ -1,7 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 官方「拷貝漫畫」App 的视觉基准。
+/// 官方「拷贝漫画」App 的视觉基准。
 class CopyStyle {
   CopyStyle._();
 

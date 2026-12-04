@@ -1,9 +1,12 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 
+import '../api/mwb_api.dart';
 import '../state/auth.dart';
 import '../theme/copy_theme.dart';
 
-/// 拷贝漫画登录 / 注册页（只做拷贝入口，一个页面切换两种模式）。
+/// 账号页：登录 / 注册（注册需要图形验证码）。
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
 
@@ -12,197 +15,345 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  final _userCtrl = TextEditingController();
-  final _pwdCtrl = TextEditingController();
+  final _username = TextEditingController();
+  final _password = TextEditingController();
+  final _email = TextEditingController();
+  final _nickname = TextEditingController();
+  final _captchaInput = TextEditingController();
+
   bool _register = false;
   bool _busy = false;
-  String? _error;
+  bool _obscure = true;
+
+  String _captchaId = '';
+  String _captchaData = '';
+
+  @override
+  void initState() {
+    super.initState();
+  }
 
   @override
   void dispose() {
-    _userCtrl.dispose();
-    _pwdCtrl.dispose();
+    _username.dispose();
+    _password.dispose();
+    _email.dispose();
+    _nickname.dispose();
+    _captchaInput.dispose();
     super.dispose();
   }
 
-  Future<void> _submit() async {
-    final username = _userCtrl.text.trim();
-    final password = _pwdCtrl.text;
-    if (username.isEmpty || password.isEmpty) {
-      setState(() => _error = '帳號和密碼都要填');
-      return;
-    }
-    if (_register && username.length < 6) {
-      setState(() => _error = '帳號需 6–36 位');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
+  void _toast(String text) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  void _switchMode(bool register) {
+    if (_register == register) return;
+    setState(() => _register = register);
+    if (register && _captchaData.isEmpty) _refreshCaptcha();
+  }
+
+  Future<void> _refreshCaptcha() async {
     try {
-      if (_register) {
-        await Auth.instance.register(username, password);
-      } else {
-        await Auth.instance.login(username, password);
-      }
-      if (!mounted) return;
-      Navigator.of(context).maybePop(true);
-    } catch (e) {
+      final c = await MwbApi.instance.captcha();
       if (!mounted) return;
       setState(() {
-        _busy = false;
-        _error = _friendly(e);
+        _captchaId = c.captchaId;
+        _captchaData = c.imageBase64;
       });
+    } catch (e) {
+      if (mounted) _toast('验证码加载失败：$e');
     }
   }
 
-  String _friendly(Object e) {
-    final text = e.toString();
-    if (text.contains('不存在')) return '帳號不存在，或帳號密碼不匹配';
-    if (text.contains('密碼') || text.contains('密码')) return '密碼不正確';
-    return text.replaceFirst('CopyApiException: ', '');
+  Future<void> _submit() async {
+    if (_busy) return;
+    final username = _username.text.trim();
+    final password = _password.text;
+    if (username.isEmpty) return _toast('请输入用户名');
+    if (password.isEmpty) return _toast('请输入密码');
+    if (_register) {
+      if (_captchaId.isEmpty || _captchaData.isEmpty) {
+        return _toast('请先获取验证码');
+      }
+      if (_captchaInput.text.trim().isEmpty) return _toast('请输入图形验证码');
+    }
+    setState(() => _busy = true);
+    try {
+      if (_register) {
+        await Auth.instance.register(
+          username: username,
+          password: password,
+          captchaId: _captchaId,
+          captchaCode: _captchaInput.text.trim(),
+          email: _email.text.trim(),
+          nickname: _nickname.text.trim(),
+        );
+        if (!mounted) return;
+        _toast('注册成功，已登录');
+      } else {
+        await Auth.instance.login(username, password);
+        if (!mounted) return;
+        _toast('登录成功');
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      _toast('$e');
+      if (_register) _refreshCaptcha();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
       backgroundColor: CopyStyle.pageBg(context),
-      appBar: AppBar(title: Text(_register ? '註冊' : '登錄')),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              // 登录页图标：拷貝漫畫官方图标
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: Image.asset(
-                  'assets/login_logo.png',
-                  width: 64,
-                  height: 64,
-                  fit: BoxFit.cover,
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            Center(
-              child: Text(
-                '拷貝漫畫帳號',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: CopyStyle.titleColor(context),
-                ),
-              ),
-            ),
-            const SizedBox(height: 22),
-            _field(
-              controller: _userCtrl,
-              hint: '帳號（6–36 位）',
-              icon: Icons.person_outline,
-              dark: dark,
-            ),
-            const SizedBox(height: 12),
-            _field(
-              controller: _pwdCtrl,
-              hint: '密碼',
-              icon: Icons.lock_outline,
-              dark: dark,
-              obscure: true,
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                _error!,
-                style: const TextStyle(fontSize: 12, color: CopyStyle.redTag),
-              ),
-            ],
-            const SizedBox(height: 20),
-            SizedBox(
-              height: 46,
-              child: FilledButton(
-                onPressed: _busy ? null : _submit,
-                style: FilledButton.styleFrom(
-                  backgroundColor: CopyStyle.brand,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                ),
-                child: _busy
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : Text(
-                        _register ? '註冊並登錄' : '登錄',
-                        style: const TextStyle(fontSize: 15),
-                      ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextButton(
-              onPressed: _busy
-                  ? null
-                  : () => setState(() {
-                      _register = !_register;
-                      _error = null;
-                    }),
-              child: Text(_register ? '已有帳號，去登錄' : '沒有帳號，去註冊'),
-            ),
-            const SizedBox(height: 18),
-            Text(
-              '登錄走官方 App 的 /api/v3/login 接口（帶設備指紋與簽名校驗），'
-              '密碼只在本機加密後提交，不保存明文。',
-              textAlign: TextAlign.center,
+      appBar: AppBar(title: Text(_register ? '注册账号' : '账号登录')),
+      body: ListView(
+        padding: const EdgeInsets.all(CopyStyle.hPad),
+        children: [
+          const SizedBox(height: 10),
+          Center(
+            child: Text(
+              '漫屋吧账号',
               style: TextStyle(
-                fontSize: 11,
-                height: 1.6,
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: CopyStyle.titleColor(context),
+                letterSpacing: 1,
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Center(
+            child: Text(
+              _register ? '注册后即可收藏、评论' : '登录后即可收藏、评论',
+              style: TextStyle(
+                fontSize: 12,
                 color: CopyStyle.subColor(context),
               ),
             ),
+          ),
+          const SizedBox(height: 22),
+          _modeBar(),
+          const SizedBox(height: 14),
+          _field(
+            _username,
+            '用户名',
+            icon: Icons.person_outline,
+            hint: '漫屋吧用户名',
+          ),
+          const SizedBox(height: 10),
+          _field(
+            _password,
+            '密码',
+            icon: Icons.lock_outline,
+            hint: '密码',
+            obscure: _obscure,
+            trailing: IconButton(
+              icon: Icon(
+                _obscure ? Icons.visibility_off : Icons.visibility,
+                size: 18,
+                color: CopyStyle.subColor(context),
+              ),
+              onPressed: () => setState(() => _obscure = !_obscure),
+            ),
+          ),
+          if (_register) ...[
+            const SizedBox(height: 10),
+            _field(
+              _email,
+              '邮箱（选填）',
+              icon: Icons.mail_outline,
+              hint: '用于找回密码',
+            ),
+            const SizedBox(height: 10),
+            _field(
+              _nickname,
+              '昵称（选填）',
+              icon: Icons.badge_outlined,
+              hint: '不填就用用户名',
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: _field(
+                    _captchaInput,
+                    '图形验证码',
+                    icon: Icons.verified_outlined,
+                    hint: '输入图中字符',
+                  ),
+                ),
+                const SizedBox(width: 8),
+                GestureDetector(
+                  onTap: _refreshCaptcha,
+                  child: Container(
+                    width: 100,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: CopyStyle.chipBg(context),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    alignment: Alignment.center,
+                    child: _captchaData.isEmpty
+                        ? Text(
+                            '获取验证码',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: CopyStyle.brand,
+                            ),
+                          )
+                        : _captchaImage(),
+                  ),
+                ),
+              ],
+            ),
           ],
-        ),
+          const SizedBox(height: 22),
+          SizedBox(
+            height: 44,
+            child: FilledButton(
+              onPressed: _busy ? null : _submit,
+              style: FilledButton.styleFrom(
+                backgroundColor: CopyStyle.brand,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              child: _busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : Text(
+                      _register ? '注册并登录' : '登录',
+                      style: const TextStyle(fontSize: 14),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Center(
+            child: Text(
+              '账号与你平时在漫屋吧网站用的是同一个',
+              style: TextStyle(
+                fontSize: 11,
+                color: CopyStyle.subColor(context),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _field({
-    required TextEditingController controller,
-    required String hint,
-    required IconData icon,
-    required bool dark,
+  Widget _captchaImage() {
+    final data = _captchaData;
+    if (data.startsWith('data:')) {
+      final idx = data.indexOf(',');
+      if (idx > 0) {
+        try {
+          return Image.memory(
+            base64Decode(data.substring(idx + 1)),
+            fit: BoxFit.contain,
+          );
+        } catch (_) {}
+      }
+    }
+    return Text(
+      '刷新验证码',
+      style: TextStyle(fontSize: 12, color: CopyStyle.brand),
+    );
+  }
+
+  Widget _modeBar() {
+    Widget item(String label, bool register) {
+      final active = _register == register;
+      return Expanded(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _switchMode(register),
+          child: Container(
+            height: 36,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: active ? CopyStyle.brand : CopyStyle.chipBg(context),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                color: active ? Colors.white : CopyStyle.titleColor(context),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        item('登录', false),
+        const SizedBox(width: 8),
+        item('注册', true),
+      ],
+    );
+  }
+
+  Widget _field(
+    TextEditingController controller,
+    String label, {
+    IconData? icon,
+    String hint = '',
     bool obscure = false,
+    Widget? trailing,
   }) {
-    return TextField(
-      controller: controller,
-      obscureText: obscure,
-      style: TextStyle(fontSize: 14, color: CopyStyle.titleColor(context)),
-      decoration: InputDecoration(
-        hintText: hint,
-        hintStyle: TextStyle(fontSize: 13, color: CopyStyle.subColor(context)),
-        prefixIcon: Icon(icon, size: 18, color: CopyStyle.subColor(context)),
-        filled: true,
-        fillColor: CopyStyle.sectionBg(context),
-        contentPadding: const EdgeInsets.symmetric(vertical: 14),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(6),
-          borderSide: BorderSide(color: CopyStyle.dividerColor(context)),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(6),
-          borderSide: BorderSide(color: CopyStyle.dividerColor(context)),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(6),
-          borderSide: const BorderSide(color: CopyStyle.brand),
-        ),
+    return Container(
+      decoration: BoxDecoration(
+        color: CopyStyle.sectionBg(context),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: CopyStyle.dividerColor(context)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: Row(
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 17, color: CopyStyle.subColor(context)),
+            const SizedBox(width: 8),
+          ],
+          Expanded(
+            child: TextField(
+              controller: controller,
+              obscureText: obscure,
+              style: TextStyle(
+                fontSize: 13,
+                color: CopyStyle.titleColor(context),
+              ),
+              decoration: InputDecoration(
+                isDense: true,
+                border: InputBorder.none,
+                contentPadding: const EdgeInsets.symmetric(vertical: 13),
+                hintText: hint.isEmpty ? label : hint,
+                hintStyle: TextStyle(
+                  fontSize: 13,
+                  color: CopyStyle.subColor(context),
+                ),
+              ),
+            ),
+          ),
+          ?trailing,
+        ],
       ),
     );
   }
