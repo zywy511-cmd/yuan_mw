@@ -83,13 +83,19 @@ class _ReaderPageState extends State<ReaderPage> {
 
   /// 已经发起过预解码的图片地址，避免重复请求。
   final Set<String> _prefetched = <String>{};
+  final List<String> _preloadQueue = <String>[];
+  bool _preloading = false;
+  bool _ensuring = false;
+
+  /// 左下角页码：用它驱动局部刷新，避免每次滚动都重建整个列表。
+  final ValueNotifier<String> _pageText = ValueNotifier<String>('1/1');
+  DateTime _lastStateAt = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _throttleTimer;
   final Map<int, GlobalKey> _dividerKeys = <int, GlobalKey>{};
   final Map<int, GlobalKey> _pageKeys = <int, GlobalKey>{};
   Timer? _refreshTimer;
 
   /// 当前话读到第几页 / 这一话共几页（按屏幕上真实的页位置算，换话后也准）。
-  int _pageNo = 1;
-  int _pageCount = 1;
 
   GlobalKey _pageKey(int i) => _pageKeys.putIfAbsent(i, () => GlobalKey());
 
@@ -118,6 +124,8 @@ class _ReaderPageState extends State<ReaderPage> {
   @override
   void dispose() {
     _refreshTimer?.cancel();
+    _throttleTimer?.cancel();
+    _pageText.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -143,7 +151,23 @@ class _ReaderPageState extends State<ReaderPage> {
     if (pos.maxScrollExtent - pos.pixels < 900) {
       unawaited(_ensureAhead());
     }
-    _refreshReadingState();
+    _refreshThrottled();
+  }
+
+  /// 滚动事件很密，状态计算按 120ms 节流，避免每帧遍历几百条。
+  void _refreshThrottled() {
+    final now = DateTime.now();
+    if (now.difference(_lastStateAt).inMilliseconds >= 120) {
+      _lastStateAt = now;
+      _refreshReadingState();
+      return;
+    }
+    if (!(_throttleTimer?.isActive ?? false)) {
+      _throttleTimer = Timer(const Duration(milliseconds: 120), () {
+        _lastStateAt = DateTime.now();
+        if (mounted) _refreshReadingState();
+      });
+    }
   }
 
   /// 统一按屏幕上真实页的位置，一次算出「当前在第几话、第几页、共几页」。
@@ -157,6 +181,7 @@ class _ReaderPageState extends State<ReaderPage> {
     var page = 1;
     var counter = 0;
     var found = false;
+    var firstVisible = -1;
     for (var i = 0; i < _entries.length; i++) {
       final e = _entries[i];
       if (e.divider) continue;
@@ -174,6 +199,7 @@ class _ReaderPageState extends State<ReaderPage> {
       if (dy > topInset) continue;
       page = counter;
       found = true;
+      firstVisible = i;
       break;
     }
     if (!found || chapter < 0) return;
@@ -181,14 +207,14 @@ class _ReaderPageState extends State<ReaderPage> {
     for (final e in _entries) {
       if (!e.divider && e.chapterIndex == chapter) total++;
     }
+    final count = total <= 0 ? 1 : total;
     final changedChapter = chapter != _index;
-    if (changedChapter || page != _pageNo || total != _pageCount) {
-      setState(() {
-        _index = chapter;
-        _pageNo = page;
-        _pageCount = total <= 0 ? 1 : total;
-      });
+    if (changedChapter) {
+      setState(() => _index = chapter);
     }
+    final label = '$page/$count';
+    if (label != _pageText.value) _pageText.value = label;
+    if (firstVisible >= 0) _queuePreload(firstVisible, 4);
     if (changedChapter) {
       unawaited(
         ReaderPage.saveProgress(widget.comic.id, _chapterAt(chapter).uuid),
@@ -233,8 +259,7 @@ class _ReaderPageState extends State<ReaderPage> {
       _entries.clear();
       _dividerKeys.clear();
       _pageKeys.clear();
-      _pageNo = 1;
-      _pageCount = 1;
+      _pageText.value = '1/1';
       _startIndex = i;
       _lastLoaded = i;
       _index = i;
@@ -251,7 +276,7 @@ class _ReaderPageState extends State<ReaderPage> {
         if (pages.isEmpty) _error = '这一话没有可用图片';
       });
       unawaited(ReaderPage.saveProgress(widget.comic.id, _chapterAt(i).uuid));
-      _prefetchFrom(0);
+      _queuePreload(-1, 3);
       _scheduleRefresh();
       // 读完这一话时就把后面的话拉好，滚到底直接接上，不再等加载
       unawaited(_ensureAhead());
@@ -287,7 +312,7 @@ class _ReaderPageState extends State<ReaderPage> {
         }
         _lastLoaded = k;
       });
-      _prefetchFrom(_entries.length - pages.length);
+      _queuePreload(_entries.length - pages.length - 1, 2);
       _scheduleRefresh();
     } catch (_) {
       if (!mounted) return;
@@ -297,6 +322,16 @@ class _ReaderPageState extends State<ReaderPage> {
 
   /// 保持「当前正在读的这一话」后面至少 2 话已经拼好，滚到底不用等。
   Future<void> _ensureAhead() async {
+    if (_loading || _ensuring) return;
+    _ensuring = true;
+    try {
+      await _ensureAheadLoop();
+    } finally {
+      _ensuring = false;
+    }
+  }
+
+  Future<void> _ensureAheadLoop() async {
     if (_loading) return;
     while (mounted) {
       if (_lastLoaded - _index >= 2) return;
@@ -307,17 +342,45 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  /// 预先解码后面 8 张，滚动时不会一片白。
-  void _prefetchFrom(int start, {int count = 8}) {
-    for (var i = start + 1; i <= start + count; i++) {
+  /// 串行预解码后面几张：同一时间只解一张，避免一次性解码把主线程压满。
+  void _queuePreload(int fromIndex, int count) {
+    for (var i = fromIndex + 1; i <= fromIndex + count; i++) {
       if (i >= _entries.length) break;
       final entry = _entries[i];
       if (entry.divider) continue;
       final src = entry.url;
       if (src.startsWith('/')) continue;
       if (!_prefetched.add(src)) continue;
-      unawaited(precacheImage(MwbImage(src), context).catchError((_) {}));
+      _preloadQueue.add(src);
     }
+    unawaited(_pumpPreload());
+  }
+
+  Future<void> _pumpPreload() async {
+    if (_preloading) return;
+    _preloading = true;
+    try {
+      while (mounted && _preloadQueue.isNotEmpty) {
+        final src = _preloadQueue.removeAt(0);
+        if (!mounted) break;
+        try {
+          await precacheImage(_sizedProvider(src), context);
+        } catch (_) {}
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+      }
+    } finally {
+      _preloading = false;
+    }
+  }
+
+  /// 和页面上实际画的图同一个 provider（按屏宽缩放），预解码才真正命中缓存。
+  ImageProvider _sizedProvider(String src) {
+    final w =
+        (MediaQuery.of(context).size.width *
+                MediaQuery.devicePixelRatioOf(context))
+            .round();
+    final p = mwbSource(src);
+    return w > 0 ? ResizeImage(p, width: w) : p;
   }
 
   void _prev() {
@@ -561,39 +624,6 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Widget _progressPill() {
-    return IgnorePointer(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.55),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              '$_pageNo',
-              style: const TextStyle(
-                fontSize: 11,
-                color: Colors.white,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
-            ),
-            Text(
-              '/$_pageCount',
-              style: const TextStyle(
-                fontSize: 11,
-                color: Colors.white54,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _bottomBar(double bottom) {
     return Container(
       padding: EdgeInsets.fromLTRB(14, 0, 14, bottom),
@@ -635,14 +665,53 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
+  Widget _progressPill() {
+    return IgnorePointer(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: ValueListenableBuilder<String>(
+          valueListenable: _pageText,
+          builder: (_, text, _) {
+            final parts = text.split('/');
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  parts.first,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Colors.white,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+                Text(
+                  '/${parts.length > 1 ? parts[1] : ''}',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Colors.white54,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _readerImage(String src, int index) {
-    // 每张图进入构建范围就顺手把后面 8 张解码好
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _prefetchFrom(index);
-    });
+    // 按屏幕物理像素宽度解码：条漫原图往往上万像素高，全尺寸解码最掉帧
+    final width = MediaQuery.of(context).size.width;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cacheW = (width * dpr).round();
     final provider = mwbSource(src);
     return Image(
-      image: provider,
+      image: cacheW > 0 ? ResizeImage(provider, width: cacheW) : provider,
       fit: BoxFit.fitWidth,
       width: double.infinity,
       gaplessPlayback: true,
