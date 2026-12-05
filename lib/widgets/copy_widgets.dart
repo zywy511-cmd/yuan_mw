@@ -125,70 +125,77 @@ class CopySectionHeader extends StatelessWidget {
   final String moreText;
   final Widget? trailing;
 
-  /// 紧凑模式：上下留白更小，标题和下面的网格贴得近。
+  /// 紧凑模式：整块固定 26 高、零下留白，标题紧贴下面的网格。
   final bool dense;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        CopyStyle.hPad,
-        dense ? 4 : 12,
-        CopyStyle.hPad,
-        dense ? 0 : 8,
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 3,
-            height: 15,
-            margin: const EdgeInsets.only(right: 6),
-            decoration: BoxDecoration(
-              color: CopyStyle.brand,
-              borderRadius: BorderRadius.circular(2),
-            ),
+    final row = Row(
+      children: [
+        Container(
+          width: 3,
+          height: 15,
+          margin: const EdgeInsets.only(right: 6),
+          decoration: BoxDecoration(
+            color: CopyStyle.brand,
+            borderRadius: BorderRadius.circular(2),
           ),
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: dense ? 15 : 16,
-              fontWeight: FontWeight.w700,
-              color: CopyStyle.titleColor(context),
-            ),
+        ),
+        Text(
+          title,
+          style: TextStyle(
+            fontSize: dense ? 15 : 16,
+            height: dense ? 1.05 : null,
+            fontWeight: FontWeight.w700,
+            color: CopyStyle.titleColor(context),
           ),
-          const Spacer(),
-          ?trailing,
-          if (onMore != null)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onMore,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Row(
-                  children: [
-                    Text(
-                      moreText,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: CopyStyle.subColor(context),
-                      ),
-                    ),
-                    Icon(
-                      Icons.chevron_right,
-                      size: 16,
+        ),
+        const Spacer(),
+        ?trailing,
+        if (onMore != null)
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onMore,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                children: [
+                  Text(
+                    moreText,
+                    style: TextStyle(
+                      fontSize: 12,
                       color: CopyStyle.subColor(context),
                     ),
-                  ],
-                ),
+                  ),
+                  Icon(
+                    Icons.chevron_right,
+                    size: 16,
+                    color: CopyStyle.subColor(context),
+                  ),
+                ],
               ),
             ),
-        ],
-      ),
+          ),
+      ],
+    );
+    if (dense) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          CopyStyle.hPad,
+          6,
+          CopyStyle.hPad,
+          0,
+        ),
+        child: SizedBox(height: 22, child: row),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(CopyStyle.hPad, 12, CopyStyle.hPad, 8),
+      child: row,
     );
   }
 }
 
-/// 官方首页那两颗描边按钮（更多 / 换一批）。
 class CopyOutlineButton extends StatelessWidget {
   const CopyOutlineButton({
     super.key,

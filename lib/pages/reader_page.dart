@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -86,6 +85,7 @@ class _ReaderPageState extends State<ReaderPage> {
   final Set<String> _prefetched = <String>{};
   final Map<int, GlobalKey> _dividerKeys = <int, GlobalKey>{};
   final Map<int, GlobalKey> _pageKeys = <int, GlobalKey>{};
+  Timer? _refreshTimer;
 
   /// 当前话读到第几页 / 这一话共几页（按屏幕上真实的页位置算，换话后也准）。
   int _pageNo = 1;
@@ -103,10 +103,6 @@ class _ReaderPageState extends State<ReaderPage> {
   double _lastPixels = 0;
   int _loadToken = 0;
 
-  /// 每一话在整条列表里的起始像素位置（靠分隔条的全局坐标测出来），
-  /// 用它可以算出「当前这一话」的阅读进度，而不是整条列表的进度。
-  final Map<int, double> _chapterStarts = <int, double>{};
-
   @override
   void initState() {
     super.initState();
@@ -121,6 +117,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
   @override
   void dispose() {
+    _refreshTimer?.cancel();
     _scroll.dispose();
     super.dispose();
   }
@@ -143,70 +140,72 @@ class _ReaderPageState extends State<ReaderPage> {
       _lastPixels = pos.pixels;
     }
     // 快到底了就把下一话接上来
-    if (pos.maxScrollExtent - pos.pixels < 700 && !_loadingNext) {
-      _appendNext();
+    if (pos.maxScrollExtent - pos.pixels < 900) {
+      unawaited(_ensureAhead());
     }
-    _syncCurrentChapter(MediaQuery.of(context).size.height);
-    _updatePage();
+    _refreshReadingState();
   }
 
-  /// 用屏幕上真实页的位置算「当前第几页 / 共几页」。
+  /// 统一按屏幕上真实页的位置，一次算出「当前在第几话、第几页、共几页」。
   ///
-  /// 不再依赖章节像素区间，所以换话、追加下一话、快滑都准确。
-  void _updatePage() {
+  /// 不再依赖章节像素区间，也不再依赖分隔条是否还在渲染树里：
+  /// 只要这一话有任意一页在屏幕上，就能算准，换话、追加、快滑都不会卡住。
+  void _refreshReadingState() {
     if (!mounted) return;
-    final topInset = MediaQuery.of(context).padding.top + 40;
-    final total = _entries
-        .where((e) => !e.divider && e.chapterIndex == _index)
-        .length;
-    if (total == 0) return;
-    var seen = 0;
+    final topInset = MediaQuery.of(context).padding.top + 30;
+    var chapter = -1;
     var page = 1;
-    var cursorChapter = -1;
+    var counter = 0;
+    var found = false;
     for (var i = 0; i < _entries.length; i++) {
       final e = _entries[i];
-      if (e.divider || e.chapterIndex != _index) continue;
-      seen++;
+      if (e.divider) continue;
+      if (e.chapterIndex != chapter) {
+        chapter = e.chapterIndex;
+        counter = 0;
+      }
+      counter++;
       final ctx = _pageKeys[i]?.currentContext;
       if (ctx == null) continue;
       final box = ctx.findRenderObject();
       if (box is! RenderBox || !box.attached) continue;
-      cursorChapter = _index;
       final dy = box.localToGlobal(Offset.zero).dy;
-      if (dy <= topInset) page = seen;
+      if (dy + box.size.height <= topInset) continue;
+      if (dy > topInset) continue;
+      page = counter;
+      found = true;
+      break;
     }
-    if (cursorChapter != _index) {
-      // 这一话还没页在屏幕上，保留上一次的页码
-      return;
+    if (!found || chapter < 0) return;
+    var total = 0;
+    for (final e in _entries) {
+      if (!e.divider && e.chapterIndex == chapter) total++;
     }
-    if (page != _pageNo || total != _pageCount) {
+    final changedChapter = chapter != _index;
+    if (changedChapter || page != _pageNo || total != _pageCount) {
       setState(() {
+        _index = chapter;
         _pageNo = page;
-        _pageCount = total;
+        _pageCount = total <= 0 ? 1 : total;
       });
+    }
+    if (changedChapter) {
+      unawaited(
+        ReaderPage.saveProgress(widget.comic.id, _chapterAt(chapter).uuid),
+      );
+      unawaited(_ensureAhead());
     }
   }
 
-  /// 根据「下一话」分隔条的位置，判断当前正在读第几话。
-  void _syncCurrentChapter(double screenHeight) {
-    var cur = _startIndex;
-    final pixels = _scroll.hasClients ? _scroll.position.pixels : 0.0;
-    for (final e in _dividerKeys.entries) {
-      final ctx = e.value.currentContext;
-      if (ctx == null) continue;
-      final box = ctx.findRenderObject();
-      if (box is! RenderBox) continue;
-      final dy = box.localToGlobal(Offset.zero).dy;
-      _chapterStarts[e.key] = pixels + dy;
-      if (dy <= screenHeight * 0.55) cur = math.max(cur, e.key);
-    }
-    if (cur != _index) {
-      setState(() {
-        _index = cur;
-        _pageNo = 1;
-      });
-      unawaited(ReaderPage.saveProgress(widget.comic.id, _chapterAt(cur).uuid));
-    }
+  /// 布局完成 / 动画结束后再补算一次，避免「切换后不滚动就一直不动」。
+  void _scheduleRefresh() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshReadingState();
+    });
+    _refreshTimer?.cancel();
+    _refreshTimer = Timer(const Duration(milliseconds: 420), () {
+      if (mounted) _refreshReadingState();
+    });
   }
 
   Future<List<String>> _fetchPages(int i) async {
@@ -234,7 +233,6 @@ class _ReaderPageState extends State<ReaderPage> {
       _entries.clear();
       _dividerKeys.clear();
       _pageKeys.clear();
-      _chapterStarts.clear();
       _pageNo = 1;
       _pageCount = 1;
       _startIndex = i;
@@ -254,11 +252,9 @@ class _ReaderPageState extends State<ReaderPage> {
       });
       unawaited(ReaderPage.saveProgress(widget.comic.id, _chapterAt(i).uuid));
       _prefetchFrom(0);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _updatePage();
-      });
-      // 读完这一话时就把下一话拉好，滚到底直接接上，不再等加载
-      unawaited(_appendNext());
+      _scheduleRefresh();
+      // 读完这一话时就把后面的话拉好，滚到底直接接上，不再等加载
+      unawaited(_ensureAhead());
     } catch (e) {
       if (!mounted || token != _loadToken) return;
       setState(() {
@@ -292,12 +288,22 @@ class _ReaderPageState extends State<ReaderPage> {
         _lastLoaded = k;
       });
       _prefetchFrom(_entries.length - pages.length);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _updatePage();
-      });
+      _scheduleRefresh();
     } catch (_) {
       if (!mounted) return;
       setState(() => _loadingNext = false);
+    }
+  }
+
+  /// 保持「当前正在读的这一话」后面至少 2 话已经拼好，滚到底不用等。
+  Future<void> _ensureAhead() async {
+    if (_loading) return;
+    while (mounted) {
+      if (_lastLoaded - _index >= 2) return;
+      if (_lastLoaded >= widget.chapters.length - 1) return;
+      final before = _lastLoaded;
+      await _appendNext();
+      if (!mounted || _lastLoaded == before) return;
     }
   }
 
@@ -330,11 +336,15 @@ class _ReaderPageState extends State<ReaderPage> {
         final topInset = MediaQuery.of(context).padding.top + 52;
         final dy = box.localToGlobal(Offset.zero).dy - topInset;
         final pos = _scroll.position;
-        _scroll.animateTo(
-          (pos.pixels + dy + 8).clamp(0.0, pos.maxScrollExtent),
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOutCubic,
-        );
+        _scroll
+            .animateTo(
+              (pos.pixels + dy + 8).clamp(0.0, pos.maxScrollExtent),
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOutCubic,
+            )
+            .whenComplete(() {
+              if (mounted) _scheduleRefresh();
+            });
         return;
       }
     }

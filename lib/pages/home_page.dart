@@ -586,6 +586,10 @@ class _HomePageState extends State<HomePage> {
       padding: const EdgeInsets.symmetric(horizontal: CopyStyle.hPad),
       child: GridView.builder(
         shrinkWrap: true,
+        // 不加这两行时，嵌套的 GridView 会被当成 primary 滚动视图，
+        // 自动吃一遍 MediaQuery 的安全区 padding，标题和封面之间就空出一大块
+        primary: false,
+        padding: EdgeInsets.zero,
         physics: const NeverScrollableScrollPhysics(),
         gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: 3,

@@ -742,6 +742,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       ),
       child: GridView.builder(
         shrinkWrap: true,
+        primary: false,
         physics: const NeverScrollableScrollPhysics(),
         gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: 2,
