@@ -131,7 +131,12 @@ class CopySectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(CopyStyle.hPad, 12, CopyStyle.hPad, 8),
+      padding: EdgeInsets.fromLTRB(
+        CopyStyle.hPad,
+        dense ? 6 : 12,
+        CopyStyle.hPad,
+        dense ? 0 : 8,
+      ),
       child: Row(
         children: [
           Container(
@@ -146,7 +151,7 @@ class CopySectionHeader extends StatelessWidget {
           Text(
             title,
             style: TextStyle(
-              fontSize: 16,
+              fontSize: dense ? 15 : 16,
               fontWeight: FontWeight.w700,
               color: CopyStyle.titleColor(context),
             ),

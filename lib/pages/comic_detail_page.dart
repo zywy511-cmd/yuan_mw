@@ -752,7 +752,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
           crossAxisCount: 2,
           mainAxisSpacing: 8,
           crossAxisSpacing: 8,
-          childAspectRatio: 3.5,
+          childAspectRatio: 4.3,
         ),
         itemCount: _chapters.length,
         itemBuilder: (_, i) => _chapterBox(i),
@@ -763,7 +763,6 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   Widget _chapterBox(int i) {
     final chapter = _chapters[i];
     final read = _readIds.contains(chapter.uuid);
-    final current = chapter.uuid == _resumeChapterId;
     final cached = OfflineStore.instance.isDownloaded(
       widget.comicId,
       chapter.uuid,
@@ -774,9 +773,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(
-          color: current
-              ? CopyStyle.readColor.withValues(alpha: 0.08)
-              : Colors.transparent,
+          color: Colors.transparent,
           borderRadius: BorderRadius.circular(4),
           border: Border.all(
             color: read
@@ -793,7 +790,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 13,
                   color: read
                       ? CopyStyle.readColor
                       : CopyStyle.titleColor(context),

@@ -81,6 +81,9 @@ class ReaderPage extends StatefulWidget {
 class _ReaderPageState extends State<ReaderPage> {
   final _scroll = ScrollController();
   final List<_Entry> _entries = <_Entry>[];
+
+  /// 已经发起过预解码的图片地址，避免重复请求。
+  final Set<String> _prefetched = <String>{};
   final Map<int, GlobalKey> _dividerKeys = <int, GlobalKey>{};
 
   int _startIndex = 0;
@@ -257,14 +260,15 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  /// 预先解码后面两张，滚动时不会一片白。
-  void _prefetchFrom(int start) {
-    for (var i = start + 1; i <= start + 2; i++) {
+  /// 预先解码后面 8 张，滚动时不会一片白。
+  void _prefetchFrom(int start, {int count = 8}) {
+    for (var i = start + 1; i <= start + count; i++) {
       if (i >= _entries.length) break;
       final entry = _entries[i];
       if (entry.divider) continue;
       final src = entry.url;
       if (src.startsWith('/')) continue;
+      if (!_prefetched.add(src)) continue;
       unawaited(precacheImage(MwbImage(src), context).catchError((_) {}));
     }
   }
@@ -592,6 +596,10 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Widget _readerImage(String src, int index) {
+    // 每张图进入构建范围就顺手把后面 8 张解码好
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _prefetchFrom(index);
+    });
     final provider = mwbSource(src);
     return Image(
       image: provider,
