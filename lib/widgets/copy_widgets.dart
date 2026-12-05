@@ -133,7 +133,7 @@ class CopySectionHeader extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.fromLTRB(
         CopyStyle.hPad,
-        dense ? 6 : 12,
+        dense ? 4 : 12,
         CopyStyle.hPad,
         dense ? 0 : 8,
       ),

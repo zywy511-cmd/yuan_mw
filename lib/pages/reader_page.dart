@@ -85,6 +85,13 @@ class _ReaderPageState extends State<ReaderPage> {
   /// 已经发起过预解码的图片地址，避免重复请求。
   final Set<String> _prefetched = <String>{};
   final Map<int, GlobalKey> _dividerKeys = <int, GlobalKey>{};
+  final Map<int, GlobalKey> _pageKeys = <int, GlobalKey>{};
+
+  /// 当前话读到第几页 / 这一话共几页（按屏幕上真实的页位置算，换话后也准）。
+  int _pageNo = 1;
+  int _pageCount = 1;
+
+  GlobalKey _pageKey(int i) => _pageKeys.putIfAbsent(i, () => GlobalKey());
 
   int _startIndex = 0;
   int _lastLoaded = 0;
@@ -93,7 +100,6 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _loadingNext = false;
   bool _barsVisible = true;
   String _error = '';
-  double _progress = 0;
   double _lastPixels = 0;
   int _loadToken = 0;
 
@@ -141,18 +147,43 @@ class _ReaderPageState extends State<ReaderPage> {
       _appendNext();
     }
     _syncCurrentChapter(MediaQuery.of(context).size.height);
-    _updateProgress(pos);
+    _updatePage();
   }
 
-  /// 当前这一话的进度：从这一话开头到下一话开头（没加载就用到列表末尾）。
-  void _updateProgress(ScrollPosition pos) {
-    final pixels = pos.pixels;
-    final start = _chapterStarts[_index] ?? 0.0;
-    final end = _chapterStarts[_index + 1] ?? pos.maxScrollExtent;
-    final span = end - start;
-    final p = span <= 1 ? 1.0 : ((pixels - start) / span).clamp(0.0, 1.0);
-    if ((p - _progress).abs() > 0.01) {
-      setState(() => _progress = p);
+  /// 用屏幕上真实页的位置算「当前第几页 / 共几页」。
+  ///
+  /// 不再依赖章节像素区间，所以换话、追加下一话、快滑都准确。
+  void _updatePage() {
+    if (!mounted) return;
+    final topInset = MediaQuery.of(context).padding.top + 40;
+    final total = _entries
+        .where((e) => !e.divider && e.chapterIndex == _index)
+        .length;
+    if (total == 0) return;
+    var seen = 0;
+    var page = 1;
+    var cursorChapter = -1;
+    for (var i = 0; i < _entries.length; i++) {
+      final e = _entries[i];
+      if (e.divider || e.chapterIndex != _index) continue;
+      seen++;
+      final ctx = _pageKeys[i]?.currentContext;
+      if (ctx == null) continue;
+      final box = ctx.findRenderObject();
+      if (box is! RenderBox || !box.attached) continue;
+      cursorChapter = _index;
+      final dy = box.localToGlobal(Offset.zero).dy;
+      if (dy <= topInset) page = seen;
+    }
+    if (cursorChapter != _index) {
+      // 这一话还没页在屏幕上，保留上一次的页码
+      return;
+    }
+    if (page != _pageNo || total != _pageCount) {
+      setState(() {
+        _pageNo = page;
+        _pageCount = total;
+      });
     }
   }
 
@@ -172,7 +203,7 @@ class _ReaderPageState extends State<ReaderPage> {
     if (cur != _index) {
       setState(() {
         _index = cur;
-        _progress = 0;
+        _pageNo = 1;
       });
       unawaited(ReaderPage.saveProgress(widget.comic.id, _chapterAt(cur).uuid));
     }
@@ -202,11 +233,13 @@ class _ReaderPageState extends State<ReaderPage> {
       _error = '';
       _entries.clear();
       _dividerKeys.clear();
+      _pageKeys.clear();
       _chapterStarts.clear();
+      _pageNo = 1;
+      _pageCount = 1;
       _startIndex = i;
       _lastLoaded = i;
       _index = i;
-      _progress = 0;
     });
     if (_scroll.hasClients) _scroll.jumpTo(0);
     try {
@@ -221,6 +254,11 @@ class _ReaderPageState extends State<ReaderPage> {
       });
       unawaited(ReaderPage.saveProgress(widget.comic.id, _chapterAt(i).uuid));
       _prefetchFrom(0);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _updatePage();
+      });
+      // 读完这一话时就把下一话拉好，滚到底直接接上，不再等加载
+      unawaited(_appendNext());
     } catch (e) {
       if (!mounted || token != _loadToken) return;
       setState(() {
@@ -254,6 +292,9 @@ class _ReaderPageState extends State<ReaderPage> {
         _lastLoaded = k;
       });
       _prefetchFrom(_entries.length - pages.length);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _updatePage();
+      });
     } catch (_) {
       if (!mounted) return;
       setState(() => _loadingNext = false);
@@ -384,7 +425,7 @@ class _ReaderPageState extends State<ReaderPage> {
         if (i >= _entries.length) return _tail();
         final entry = _entries[i];
         if (entry.divider) return _divider(entry.chapterIndex);
-        return _readerImage(entry.url, i);
+        return Container(key: _pageKey(i), child: _readerImage(entry.url, i));
       },
     );
   }
@@ -511,42 +552,31 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Widget _progressPill() {
-    final total = _entries
-        .where((e) => !e.divider && e.chapterIndex == _index)
-        .length;
-    final raw = (_progress * total).ceil();
-    final cur = total <= 0 ? 0 : math.min(total, math.max(1, raw));
     return IgnorePointer(
       child: Container(
-        padding: const EdgeInsets.fromLTRB(8, 5, 8, 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
         decoration: BoxDecoration(
           color: Colors.black.withValues(alpha: 0.55),
           borderRadius: BorderRadius.circular(10),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '$cur',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: Colors.white,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-                Text(
-                  '/$total',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: Colors.white54,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
+            Text(
+              '$_pageNo',
+              style: const TextStyle(
+                fontSize: 11,
+                color: Colors.white,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+            Text(
+              '/$_pageCount',
+              style: const TextStyle(
+                fontSize: 11,
+                color: Colors.white54,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
             ),
           ],
         ),

@@ -37,7 +37,6 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   bool _favoriteBusy = false;
   bool _showFullIntro = false;
   String _resumeChapterId = '';
-  Set<String> _readIds = <String>{};
 
   @override
   void initState() {
@@ -59,12 +58,8 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
 
   Future<void> _loadResume() async {
     final id = await ReaderPage.loadProgress(widget.comicId);
-    final ids = await ReaderPage.loadReadChapters(widget.comicId);
     if (!mounted) return;
-    setState(() {
-      _resumeChapterId = id;
-      _readIds = ids;
-    });
+    setState(() => _resumeChapterId = id);
   }
 
   void _onOffline() {
@@ -762,7 +757,8 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
 
   Widget _chapterBox(int i) {
     final chapter = _chapters[i];
-    final read = _readIds.contains(chapter.uuid);
+    // 只给「最后读到的那一话」标绿，之前看过的不再标
+    final read = chapter.uuid == _resumeChapterId;
     final cached = OfflineStore.instance.isDownloaded(
       widget.comicId,
       chapter.uuid,
