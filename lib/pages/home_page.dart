@@ -22,7 +22,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  static const _titles = ['热门收藏', '热门榜单', '分类', '最新完整版'];
+  static const _titles = ['热门收藏', '热门榜单', '分类', '专区'];
 
   final _api = MwbApi.instance;
 
@@ -56,6 +56,10 @@ class _HomePageState extends State<HomePage> {
   Object? _categoryError;
 
   PageController? _pageController;
+
+  /// 热门榜单的「总榜/月榜/日榜」小条：上滑收起、下滑再出现。
+  bool _rankVisible = true;
+  double _rankLastPixels = 0;
 
   @override
   void initState() {
@@ -94,15 +98,25 @@ class _HomePageState extends State<HomePage> {
   void _onScroll(int tab) {
     final c = _scrolls[tab];
     if (c == null || !c.hasClients) return;
+    if (tab == 1) _toggleRankBar(c.position.pixels);
     if (c.position.pixels >= c.position.maxScrollExtent - 320) {
       _loadTab(tab, more: true);
+    }
+  }
+
+  void _toggleRankBar(double pixels) {
+    if ((pixels - _rankLastPixels).abs() < 24) return;
+    final hide = pixels > _rankLastPixels;
+    _rankLastPixels = pixels;
+    if (hide != !_rankVisible) {
+      setState(() => _rankVisible = !hide);
     }
   }
 
   String _typeOf(int tab) => switch (tab) {
     0 => 'xiaoyuan',
     1 => 'comic',
-    3 => 'gufeng',
+    3 => 'vip',
     _ => 'comic',
   };
 
@@ -372,7 +386,14 @@ class _HomePageState extends State<HomePage> {
       onRefresh: () => _loadTab(tab, force: true),
       child: Column(
         children: [
-          if (tab == 1) _rankBar(),
+          if (tab == 1)
+            AnimatedSize(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOut,
+              child: _rankVisible
+                  ? _rankBar()
+                  : const SizedBox(width: double.infinity),
+            ),
           Expanded(
             child: list.isEmpty && _loading[tab] == true
                 ? const Center(child: CircularProgressIndicator())
@@ -476,6 +497,7 @@ class _HomePageState extends State<HomePage> {
             const CopySectionHeader(title: '分类标签'),
             _tagWrap(),
             CopySectionHeader(
+              dense: true,
               title: '最新更新',
               trailing: _tag.isEmpty
                   ? null

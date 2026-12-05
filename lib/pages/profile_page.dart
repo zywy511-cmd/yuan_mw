@@ -7,6 +7,7 @@ import '../offline/offline_store.dart';
 import '../state/auth.dart';
 import '../theme/copy_theme.dart';
 import '../widgets/mwb_image.dart';
+import 'history_page.dart';
 import 'login_page.dart';
 
 /// 我的：账号、离线漫画、站点线路、清理缓存。
@@ -40,9 +41,7 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   void _toast(String text) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(text)));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   Future<void> _detectHost() async {
@@ -71,14 +70,20 @@ class _ProfilePageState extends State<ProfilePage> {
             animation: Auth.instance,
             builder: (context, _) => _accountCard(Auth.instance),
           ),
+          _tile(
+            icon: Icons.history,
+            title: '浏览记录',
+            subtitle: '最近看过的漫画',
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const HistoryPage())),
+          ),
           if (kOfflineCacheEnabled)
             _tile(
               icon: Icons.cloud_download_outlined,
               title: '离线漫画',
               subtitle: _offlineSubtitle(),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const OfflinePage()),
-              ),
+              onTap: () => Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const OfflinePage())),
             ),
           _tile(
             icon: Icons.dns_outlined,
@@ -110,7 +115,9 @@ class _ProfilePageState extends State<ProfilePage> {
             subtitle: '清阅读进度等本地设置',
             onTap: () async {
               final prefs = await SharedPreferences.getInstance();
-              final keys = prefs.getKeys().where((k) => k.startsWith('mwb_read_'));
+              final keys = prefs.getKeys().where(
+                (k) => k.startsWith('mwb_read_') || k == 'mwb_history_v1',
+              );
               for (final k in keys) {
                 await prefs.remove(k);
               }
@@ -189,9 +196,8 @@ class _ProfilePageState extends State<ProfilePage> {
                 visualDensity: VisualDensity.compact,
               ),
               onPressed: () async {
-                await Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const LoginPage()),
-                );
+                await Navigator.of(context)
+                    .push(MaterialPageRoute(builder: (_) => const LoginPage()));
                 if (!mounted) return;
                 setState(() {});
               },
@@ -217,11 +223,7 @@ class _ProfilePageState extends State<ProfilePage> {
         child: url.isEmpty
             ? Container(
                 color: CopyStyle.brand,
-                child: const Icon(
-                  Icons.person,
-                  color: Colors.white,
-                  size: 28,
-                ),
+                child: const Icon(Icons.person, color: Colors.white, size: 28),
               )
             : MwbCover(url: url, radius: 26),
       ),

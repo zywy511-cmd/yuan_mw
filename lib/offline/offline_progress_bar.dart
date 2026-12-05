@@ -42,9 +42,8 @@ class _OfflineProgressBarState extends State<OfflineProgressBar> {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {
-        Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const OfflinePage()),
-        );
+        Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => const OfflinePage()));
       },
       child: Container(
         color: CopyStyle.sectionBg(context),

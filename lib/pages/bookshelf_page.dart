@@ -87,9 +87,8 @@ class _BookshelfPageState extends State<BookshelfPage> {
   }
 
   Future<void> _openLogin() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const LoginPage()),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const LoginPage()));
   }
 
   @override
@@ -112,10 +111,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
       ),
       body: !Auth.instance.loggedIn
           ? _loginHint()
-          : RefreshIndicator(
-              onRefresh: () => _load(),
-              child: _content(),
-            ),
+          : RefreshIndicator(onRefresh: () => _load(), child: _content()),
     );
   }
 
@@ -143,10 +139,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
         Center(
           child: Text(
             '收藏保存在漫屋吧账号里，换设备登录也在',
-            style: TextStyle(
-              fontSize: 12,
-              color: CopyStyle.subColor(context),
-            ),
+            style: TextStyle(fontSize: 12, color: CopyStyle.subColor(context)),
           ),
         ),
         const SizedBox(height: 20),
@@ -175,10 +168,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_items.isEmpty && _error != null) {
-      return CopyErrorHint(
-        message: '加载失败：$_error',
-        onRetry: () => _load(),
-      );
+      return CopyErrorHint(message: '加载失败：$_error', onRetry: () => _load());
     }
     if (_items.isEmpty) {
       return ListView(
@@ -203,10 +193,8 @@ class _BookshelfPageState extends State<BookshelfPage> {
           comic: comic,
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute(
-              builder: (_) => ComicDetailPage(
-                comicId: comic.id,
-                initial: comic,
-              ),
+              builder: (_) =>
+                  ComicDetailPage(comicId: comic.id, initial: comic),
             ),
           ),
         );

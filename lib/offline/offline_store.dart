@@ -35,6 +35,7 @@ class OfflineTask {
   final String chapterUuid;
   final String chapterName;
   final int index;
+
   /// 非默认分组的显示名（单行本 / 全彩版），用来给缓存里的章节名加前缀
   final String groupName;
 
@@ -73,7 +74,8 @@ class OfflineChapter {
         index: (json['index'] as num?)?.toInt() ?? 0,
         pageCount: (json['page_count'] as num?)?.toInt() ?? 0,
         bytes: (json['bytes'] as num?)?.toInt() ?? 0,
-        savedAt: DateTime.tryParse(json['saved_at']?.toString() ?? '') ??
+        savedAt:
+            DateTime.tryParse(json['saved_at']?.toString() ?? '') ??
             DateTime.fromMillisecondsSinceEpoch(0),
       );
 
@@ -170,6 +172,7 @@ class OfflineStore extends ChangeNotifier {
   final List<OfflineTask> _queue = [];
   final Set<String> _queued = {};
   final Map<String, OfflineBatch> _batches = {};
+
   /// 已解析好的章节内容：上一话在下载时，下一话先去解析（不下载图片），
   /// 这样上一话下完可以直接开跑，省掉解析等待。
   final Map<String, ChapterDetail> _prefetched = {};
@@ -269,9 +272,8 @@ class OfflineStore extends ChangeNotifier {
     final data = {
       'comics': {for (final e in _comics.entries) e.key: e.value.toJson()},
     };
-    await File(
-      '${root.path}/$_manifestName',
-    ).writeAsString(jsonEncode(data), flush: true);
+    await File('${root.path}/$_manifestName')
+        .writeAsString(jsonEncode(data), flush: true);
   }
 
   // ── 查询 ────────────────────────────────────────────────────────
@@ -298,10 +300,7 @@ class OfflineStore extends ChangeNotifier {
 
   /// 这一话的本地图片路径（按顺序）；没缓存返回 null。
   /// 阅读器据此「本地优先」，命中就不用再走网络。
-  Future<List<String>?> localPages(
-    String pathWord,
-    String chapterUuid,
-  ) async {
+  Future<List<String>?> localPages(String pathWord, String chapterUuid) async {
     if (!kOfflineCacheEnabled) return null;
     await init();
     if (_root == null) return null;

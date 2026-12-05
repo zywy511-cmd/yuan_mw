@@ -47,7 +47,22 @@ class ReaderPage extends StatefulWidget {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('mwb_read_$comicId', chapterId);
+      final ids = prefs.getStringList('mwb_read_ids_$comicId') ?? <String>[];
+      if (!ids.contains(chapterId)) {
+        ids.add(chapterId);
+        await prefs.setStringList('mwb_read_ids_$comicId', ids);
+      }
     } catch (_) {}
+  }
+
+  static Future<Set<String>> loadReadChapters(String comicId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return (prefs.getStringList('mwb_read_ids_$comicId') ?? <String>[])
+          .toSet();
+    } catch (_) {
+      return <String>{};
+    }
   }
 
   static Future<String> loadProgress(String comicId) async {
@@ -528,21 +543,6 @@ class _ReaderPageState extends State<ReaderPage> {
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 4),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(1.5),
-              child: SizedBox(
-                width: 62,
-                child: LinearProgressIndicator(
-                  value: _progress,
-                  minHeight: 2.5,
-                  backgroundColor: Colors.white24,
-                  valueColor: const AlwaysStoppedAnimation<Color>(
-                    Colors.white70,
-                  ),
-                ),
-              ),
             ),
           ],
         ),

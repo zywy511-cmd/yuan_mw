@@ -8,6 +8,7 @@ import '../offline/offline_store.dart';
 import '../state/auth.dart';
 import '../theme/copy_theme.dart';
 import '../utils/favorites.dart';
+import '../utils/view_history.dart';
 import '../widgets/copy_widgets.dart';
 import 'comments_page.dart';
 import 'login_page.dart';
@@ -36,6 +37,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   bool _favoriteBusy = false;
   bool _showFullIntro = false;
   String _resumeChapterId = '';
+  Set<String> _readIds = <String>{};
 
   @override
   void initState() {
@@ -57,7 +59,12 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
 
   Future<void> _loadResume() async {
     final id = await ReaderPage.loadProgress(widget.comicId);
-    if (mounted) setState(() => _resumeChapterId = id);
+    final ids = await ReaderPage.loadReadChapters(widget.comicId);
+    if (!mounted) return;
+    setState(() {
+      _resumeChapterId = id;
+      _readIds = ids;
+    });
   }
 
   void _onOffline() {
@@ -83,6 +90,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
         _comic = detail;
         _loading = false;
       });
+      unawaited(ViewHistory.record(detail));
       _refreshFavorite();
     } catch (e) {
       if (!mounted) return;
@@ -180,10 +188,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
               title: const Text('全部缓存', style: TextStyle(fontSize: 14)),
               subtitle: Text(
                 '把全部 ${_chapters.length} 话加入缓存队列',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: CopyStyle.subColor(ctx),
-                ),
+                style: TextStyle(fontSize: 11, color: CopyStyle.subColor(ctx)),
               ),
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -196,10 +201,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
               title: const Text('选中下载', style: TextStyle(fontSize: 14)),
               subtitle: Text(
                 '自己勾选要缓存的话',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: CopyStyle.subColor(ctx),
-                ),
+                style: TextStyle(fontSize: 11, color: CopyStyle.subColor(ctx)),
               ),
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -337,9 +339,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       ),
     );
     if (confirmed != true || selected.isEmpty) return;
-    final picked = _chapters
-        .where((c) => selected.contains(c.uuid))
-        .toList();
+    final picked = _chapters.where((c) => selected.contains(c.uuid)).toList();
     OfflineStore.instance.enqueue(comic, picked);
     _toast('已加入缓存队列（${picked.length} 话）');
   }
@@ -351,10 +351,10 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     _toast('已加入缓存队列（${_chapters.length} 话）');
   }
 
-  void _openReader(int index) {
+  Future<void> _openReader(int index) async {
     final comic = _comic;
     if (comic == null || _chapters.isEmpty) return;
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ReaderPage(
           comic: comic,
@@ -363,6 +363,8 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
         ),
       ),
     );
+    // 从阅读器回来后刷新「读到哪一话」的标记
+    await _loadResume();
   }
 
   @override
@@ -401,7 +403,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   _tagSection(comic),
                   _intro(comic),
                   _chapterHeader(),
-                  _chapterList(),
+                  _chapterGrid(),
                   const SafeArea(top: false, child: SizedBox(height: 12)),
                 ],
               ),
@@ -539,7 +541,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   ),
                 ),
                 child: Text(
-                  _resumeIndex() > 0 ? '继续阅读' : '开始阅读',
+                  _resumeChapterId.isNotEmpty ? '继续阅读' : '开始阅读',
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -725,7 +727,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     );
   }
 
-  Widget _chapterList() {
+  Widget _chapterGrid() {
     if (_chaptersLoading && _chapters.isEmpty) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 30),
@@ -737,24 +739,51 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     }
     return Container(
       color: CopyStyle.sectionBg(context),
-      child: Column(
-        children: [for (var i = 0; i < _chapters.length; i++) _chapterRow(i)],
+      padding: const EdgeInsets.fromLTRB(
+        CopyStyle.hPad,
+        2,
+        CopyStyle.hPad,
+        CopyStyle.hPad,
+      ),
+      child: GridView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+          childAspectRatio: 3.5,
+        ),
+        itemCount: _chapters.length,
+        itemBuilder: (_, i) => _chapterBox(i),
       ),
     );
   }
 
-  Widget _chapterRow(int i) {
+  Widget _chapterBox(int i) {
     final chapter = _chapters[i];
+    final read = _readIds.contains(chapter.uuid);
+    final current = chapter.uuid == _resumeChapterId;
     final cached = OfflineStore.instance.isDownloaded(
       widget.comicId,
       chapter.uuid,
     );
     return InkWell(
       onTap: () => _openReader(i),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: CopyStyle.hPad,
-          vertical: 12,
+      borderRadius: BorderRadius.circular(4),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          color: current
+              ? CopyStyle.readColor.withValues(alpha: 0.08)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(
+            color: read
+                ? CopyStyle.readColor
+                : CopyStyle.chapterBorder(context),
+            width: read ? 1.1 : 1,
+          ),
         ),
         child: Row(
           children: [
@@ -764,25 +793,22 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 13,
-                  color: CopyStyle.titleColor(context),
+                  fontSize: 11,
+                  color: read
+                      ? CopyStyle.readColor
+                      : CopyStyle.titleColor(context),
                 ),
               ),
             ),
             if (cached)
               const Padding(
-                padding: EdgeInsets.only(right: 6),
+                padding: EdgeInsets.only(left: 4),
                 child: Icon(
                   Icons.offline_pin,
-                  size: 15,
-                  color: CopyStyle.brand,
+                  size: 13,
+                  color: CopyStyle.readColor,
                 ),
               ),
-            Icon(
-              Icons.chevron_right,
-              size: 16,
-              color: CopyStyle.subColor(context),
-            ),
           ],
         ),
       ),

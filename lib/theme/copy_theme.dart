@@ -14,6 +14,9 @@ class CopyStyle {
   static const buttonBg = Colors.white;
   static const buttonBorder = Color(0xFFE3E5E8);
   static const buttonText = Color(0xFF222222);
+
+  /// 已读章节的标记色
+  static const readColor = Color(0xFF10B980);
   static const fire = Color(0xFFFF6B00);
   static const redTag = Color(0xFFE5382F);
   static const rankGold = Color(0xFFFFB300);

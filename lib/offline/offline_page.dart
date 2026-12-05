@@ -82,8 +82,7 @@ class _OfflinePageState extends State<OfflinePage> {
               ),
             )
           else
-            for (final comic in comics)
-              _comicTile(context, comic),
+            for (final comic in comics) _comicTile(context, comic),
         ],
       ),
     );
@@ -91,12 +90,7 @@ class _OfflinePageState extends State<OfflinePage> {
 
   Widget _header(int count, int bytes) {
     return Container(
-      margin: const EdgeInsets.fromLTRB(
-        CopyStyle.hPad,
-        12,
-        CopyStyle.hPad,
-        0,
-      ),
+      margin: const EdgeInsets.fromLTRB(CopyStyle.hPad, 12, CopyStyle.hPad, 0),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: CopyStyle.sectionBg(context),
@@ -293,130 +287,131 @@ class _OfflinePageState extends State<OfflinePage> {
             return const SizedBox.shrink();
           }
           return SizedBox(
-        height: MediaQuery.of(ctx).size.height * 0.6,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      current.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
+            height: MediaQuery.of(ctx).size.height * 0.6,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          current.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
-                    ),
+                      IconButton(
+                        onPressed: () => Navigator.of(ctx).maybePop(),
+                        icon: const Icon(Icons.close, size: 18),
+                      ),
+                    ],
                   ),
-                  IconButton(
-                    onPressed: () => Navigator.of(ctx).maybePop(),
-                    icon: const Icon(Icons.close, size: 18),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: ListView.builder(
-                itemCount: current.chapters.length,
-                itemBuilder: (_, i) {
-                  final chapters = current.chapters.values.toList()
-                    ..sort((a, b) => a.index.compareTo(b.index));
-                  final chapter = chapters[i];
-                  final cover = covers[chapter.uuid];
-                  return ListTile(
-                    dense: true,
-                    leading: SizedBox(
-                      width: 36,
-                      height: 36 / CopyStyle.coverAspect,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(3),
-                        child: cover == null
-                            ? Container(
-                                color: CopyStyle.chipBg(context),
-                                child: Icon(
-                                  Icons.image_outlined,
-                                  size: 16,
-                                  color: CopyStyle.subColor(context),
-                                ),
-                              )
-                            : Image.file(
-                                File(cover),
-                                fit: BoxFit.cover,
-                                cacheWidth: 108,
-                                errorBuilder: (_, _, _) => Container(
-                                  color: CopyStyle.chipBg(context),
-                                  child: Icon(
-                                    Icons.image_outlined,
-                                    size: 16,
-                                    color: CopyStyle.subColor(context),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: current.chapters.length,
+                    itemBuilder: (_, i) {
+                      final chapters = current.chapters.values.toList()
+                        ..sort((a, b) => a.index.compareTo(b.index));
+                      final chapter = chapters[i];
+                      final cover = covers[chapter.uuid];
+                      return ListTile(
+                        dense: true,
+                        leading: SizedBox(
+                          width: 36,
+                          height: 36 / CopyStyle.coverAspect,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(3),
+                            child: cover == null
+                                ? Container(
+                                    color: CopyStyle.chipBg(context),
+                                    child: Icon(
+                                      Icons.image_outlined,
+                                      size: 16,
+                                      color: CopyStyle.subColor(context),
+                                    ),
+                                  )
+                                : Image.file(
+                                    File(cover),
+                                    fit: BoxFit.cover,
+                                    cacheWidth: 108,
+                                    errorBuilder: (_, _, _) => Container(
+                                      color: CopyStyle.chipBg(context),
+                                      child: Icon(
+                                        Icons.image_outlined,
+                                        size: 16,
+                                        color: CopyStyle.subColor(context),
+                                      ),
+                                    ),
                                   ),
-                                ),
-                              ),
-                      ),
-                    ),
-                    onTap: () {
-                      Navigator.of(ctx).maybePop();
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) {
-                            final chapters = current.chapters.values
-                                .toList()
-                              ..sort((a, b) => a.index.compareTo(b.index));
-                            final idx = chapters.indexWhere(
-                              (c) => c.uuid == chapter.uuid,
+                          ),
+                        ),
+                        onTap: () {
+                          Navigator.of(ctx).maybePop();
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) {
+                                final chapters =
+                                    current.chapters.values.toList()..sort(
+                                      (a, b) => a.index.compareTo(b.index),
+                                    );
+                                final idx = chapters.indexWhere(
+                                  (c) => c.uuid == chapter.uuid,
+                                );
+                                return ReaderPage(
+                                  comic: Comic(
+                                    id: current.pathWord,
+                                    title: current.name,
+                                    cover: current.cover,
+                                  ),
+                                  chapters: [
+                                    for (final c in chapters)
+                                      Chapter(
+                                        uuid: c.uuid,
+                                        index: c.index,
+                                        name: c.name,
+                                        size: c.pageCount,
+                                      ),
+                                  ],
+                                  index: idx < 0 ? 0 : idx,
+                                );
+                              },
+                            ),
+                          );
+                        },
+                        title: Text(
+                          chapter.name,
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                        subtitle: Text(
+                          '${chapter.pageCount} 页 · ${copyFormatBytes(chapter.bytes)}',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline, size: 18),
+                          onPressed: () async {
+                            final ok = await _confirm(
+                              '删除「${chapter.name}」的缓存？',
                             );
-                            return ReaderPage(
-                              comic: Comic(
-                                id: current.pathWord,
-                                title: current.name,
-                                cover: current.cover,
-                              ),
-                              chapters: [
-                                for (final c in chapters)
-                                  Chapter(
-                                    uuid: c.uuid,
-                                    index: c.index,
-                                    name: c.name,
-                                    size: c.pageCount,
-                                  ),
-                              ],
-                              index: idx < 0 ? 0 : idx,
+                            if (!ok) return;
+                            await OfflineStore.instance.deleteChapter(
+                              current.pathWord,
+                              chapter.uuid,
                             );
                           },
                         ),
                       );
                     },
-                    title: Text(
-                      chapter.name,
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                    subtitle: Text(
-                      '${chapter.pageCount} 页 · ${copyFormatBytes(chapter.bytes)}',
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline, size: 18),
-                      onPressed: () async {
-                        final ok = await _confirm(
-                          '删除「${chapter.name}」的缓存？',
-                        );
-                        if (!ok) return;
-                        await OfflineStore.instance.deleteChapter(
-                          current.pathWord,
-                          chapter.uuid,
-                        );
-                      },
-                    ),
-                  );
-                },
-              ),
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
-      );
+          );
         },
       ),
     );

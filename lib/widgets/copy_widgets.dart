@@ -117,12 +117,16 @@ class CopySectionHeader extends StatelessWidget {
     this.onMore,
     this.moreText = '更多',
     this.trailing,
+    this.dense = false,
   });
 
   final String title;
   final VoidCallback? onMore;
   final String moreText;
   final Widget? trailing;
+
+  /// 紧凑模式：上下留白更小，标题和下面的网格贴得近。
+  final bool dense;
 
   @override
   Widget build(BuildContext context) {
