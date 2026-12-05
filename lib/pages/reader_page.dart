@@ -492,7 +492,11 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Widget _progressPill() {
-    final percent = (_progress * 100).clamp(0, 100).round();
+    final total = _entries
+        .where((e) => !e.divider && e.chapterIndex == _index)
+        .length;
+    final raw = (_progress * total).ceil();
+    final cur = total <= 0 ? 0 : math.min(total, math.max(1, raw));
     return IgnorePointer(
       child: Container(
         padding: const EdgeInsets.fromLTRB(8, 5, 8, 6),
@@ -504,13 +508,26 @@ class _ReaderPageState extends State<ReaderPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              '$percent%',
-              style: const TextStyle(
-                fontSize: 11,
-                color: Colors.white70,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '$cur',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Colors.white,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+                Text(
+                  '/$total',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Colors.white54,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 4),
             ClipRRect(

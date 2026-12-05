@@ -92,6 +92,7 @@ class Comic {
   factory Comic.fromListItem(Map<String, dynamic> json) {
     // 分类接口把漫画地址放在 `url`（`/comic/97840`），首页/搜索给的是 `id`。
     var id = mwbStr(json['id']).trim();
+    if (id.isEmpty) id = mwbStr(json['comic_id']).trim();
     if (id.isEmpty) {
       final url = mwbStr(json['url']);
       final m = RegExp(r'/comic/(\d+)').firstMatch(url);
@@ -114,6 +115,9 @@ class Comic {
           : mwbInt(json['tHits']),
       likes: mwbInt(json['collection']),
       updatedAt: mwbInt(json['editTime']),
+      lastChapter: mwbStr(json['latest_chapter']).trim().isEmpty
+          ? mwbStr(json['last_chapter']).trim()
+          : mwbStr(json['latest_chapter']).trim(),
     );
   }
 

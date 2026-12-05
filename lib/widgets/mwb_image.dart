@@ -163,9 +163,21 @@ class MwbCover extends StatelessWidget {
             color: CopyStyle.subColor(context),
           ),
         ),
-        frameBuilder: (_, child, frame, _) {
-          if (frame != null) return child;
-          return ColoredBox(color: bg);
+        frameBuilder: (_, child, frame, sync) {
+          if (sync) return child;
+          // 图解码出第一帧前先铺灰底，出帧后再淡入，避免封面「啪」地弹出来
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              ColoredBox(color: bg),
+              AnimatedOpacity(
+                opacity: frame == null ? 0 : 1,
+                duration: const Duration(milliseconds: 280),
+                curve: Curves.easeOut,
+                child: child,
+              ),
+            ],
+          );
         },
       ),
     );

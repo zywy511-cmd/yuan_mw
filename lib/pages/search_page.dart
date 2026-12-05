@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../api/mwb_api.dart';
 import '../api/mwb_models.dart';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
 import '../theme/copy_theme.dart';
 import '../widgets/copy_widgets.dart';
 import 'comic_detail_page.dart';
@@ -19,7 +24,10 @@ class _SearchPageState extends State<SearchPage> {
   final _focus = FocusNode();
   final _scroll = ScrollController();
 
+  static const _historyKey = 'mwb_search_history_v1';
+
   final _items = <Comic>[];
+  List<String> _history = const [];
   String _keyword = '';
   int _page = 0;
   int _total = 0;
@@ -31,6 +39,7 @@ class _SearchPageState extends State<SearchPage> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    _loadHistory();
     // 等页面过渡动画走完再弹键盘，否则转场会明显发卡
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future<void>.delayed(const Duration(milliseconds: 320), () {
@@ -45,6 +54,36 @@ class _SearchPageState extends State<SearchPage> {
     _focus.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = prefs.getStringList(_historyKey) ?? const [];
+      if (mounted) setState(() => _history = list);
+    } catch (_) {}
+  }
+
+  Future<void> _remember(String keyword) async {
+    final kw = keyword.trim();
+    if (kw.isEmpty) return;
+    final next = <String>[
+      kw,
+      ..._history.where((e) => e != kw),
+    ].take(12).toList();
+    setState(() => _history = next);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_historyKey, next);
+    } catch (_) {}
+  }
+
+  Future<void> _clearHistory() async {
+    setState(() => _history = const []);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_historyKey);
+    } catch (_) {}
   }
 
   void _onScroll() {
@@ -79,6 +118,7 @@ class _SearchPageState extends State<SearchPage> {
         _total = res.total;
         _loading = false;
       });
+      unawaited(_remember(kw));
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -156,10 +196,77 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
-  Widget _body() {
-    if (!_searched) {
+  Widget _historyView() {
+    if (_history.isEmpty) {
       return const CopyEmptyHint(text: '输入关键词开始搜索');
     }
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+      children: [
+        Row(
+          children: [
+            Text(
+              '最近搜索',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: CopyStyle.titleColor(context),
+              ),
+            ),
+            const Spacer(),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _clearHistory,
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: Icon(
+                  Icons.delete_outline,
+                  size: 16,
+                  color: CopyStyle.subColor(context),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final kw in _history)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  _controller.text = kw;
+                  _search();
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: CopyStyle.buttonBg,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: CopyStyle.buttonBorder),
+                  ),
+                  child: Text(
+                    kw,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: CopyStyle.titleColor(context),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _body() {
+    if (!_searched) return _historyView();
     if (_items.isEmpty && _loading) {
       return const Center(child: CircularProgressIndicator());
     }

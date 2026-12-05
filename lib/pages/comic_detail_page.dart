@@ -147,6 +147,203 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     );
   }
 
+  void _onDownloadPressed() {
+    if (_chapters.isEmpty) return;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: CopyStyle.sectionBg(context),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+              child: Row(
+                children: [
+                  Text(
+                    '缓存 ${_chapters.length} 话',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: CopyStyle.titleColor(ctx),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.download_done, size: 20),
+              title: const Text('全部缓存', style: TextStyle(fontSize: 14)),
+              subtitle: Text(
+                '把全部 ${_chapters.length} 话加入缓存队列',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: CopyStyle.subColor(ctx),
+                ),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _cacheAll();
+              },
+            ),
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.checklist, size: 20),
+              title: const Text('选中下载', style: TextStyle(fontSize: 14)),
+              subtitle: Text(
+                '自己勾选要缓存的话',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: CopyStyle.subColor(ctx),
+                ),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _selectChapters();
+              },
+            ),
+            const SizedBox(height: 6),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _selectChapters() async {
+    final comic = _comic;
+    if (comic == null) return;
+    final selected = <String>{};
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: CopyStyle.sectionBg(context),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.72,
+          child: SafeArea(
+            top: false,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                  child: Row(
+                    children: [
+                      Text(
+                        '选中下载',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: CopyStyle.titleColor(ctx),
+                        ),
+                      ),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: () => setSheet(() {
+                          if (selected.length == _chapters.length) {
+                            selected.clear();
+                          } else {
+                            selected
+                              ..clear()
+                              ..addAll(_chapters.map((c) => c.uuid));
+                          }
+                        }),
+                        child: Text(
+                          selected.length == _chapters.length ? '清空' : '全选',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: _chapters.length,
+                    itemBuilder: (_, i) {
+                      final c = _chapters[i];
+                      final cached = OfflineStore.instance.isDownloaded(
+                        comic.id,
+                        c.uuid,
+                      );
+                      return CheckboxListTile(
+                        dense: true,
+                        value: selected.contains(c.uuid),
+                        onChanged: cached
+                            ? null
+                            : (v) => setSheet(() {
+                                if (v == true) {
+                                  selected.add(c.uuid);
+                                } else {
+                                  selected.remove(c.uuid);
+                                }
+                              }),
+                        controlAffinity: ListTileControlAffinity.leading,
+                        title: Text(
+                          c.name.isEmpty ? '第${i + 1}话' : c.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: cached
+                                ? CopyStyle.subColor(ctx)
+                                : CopyStyle.titleColor(ctx),
+                          ),
+                        ),
+                        secondary: cached
+                            ? Text(
+                                '已缓存',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: CopyStyle.subColor(ctx),
+                                ),
+                              )
+                            : null,
+                      );
+                    },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: 40,
+                    child: FilledButton(
+                      onPressed: selected.isEmpty
+                          ? null
+                          : () => Navigator.of(ctx).pop(true),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: CopyStyle.brand,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                      child: Text(
+                        '下载所选（${selected.length}）',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (confirmed != true || selected.isEmpty) return;
+    final picked = _chapters
+        .where((c) => selected.contains(c.uuid))
+        .toList();
+    OfflineStore.instance.enqueue(comic, picked);
+    _toast('已加入缓存队列（${picked.length} 话）');
+  }
+
   void _cacheAll() {
     final comic = _comic;
     if (comic == null || _chapters.isEmpty) return;
@@ -358,7 +555,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
               child: SizedBox(
                 height: 38,
                 child: OutlinedButton.icon(
-                  onPressed: _chapters.isEmpty ? null : _cacheAll,
+                  onPressed: _chapters.isEmpty ? null : _onDownloadPressed,
                   style: OutlinedButton.styleFrom(
                     backgroundColor: CopyStyle.buttonBg,
                     foregroundColor: CopyStyle.buttonText,

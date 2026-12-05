@@ -27,7 +27,7 @@ class CopyStyle {
   static const LinearGradient headerGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [Color(0xFFFFFFFF), Color(0xFFF7F8F9)],
+    colors: [Color(0xFFFFFFFF), Color(0xFFFFFFFF)],
   );
 
   static bool _dark(BuildContext c) =>

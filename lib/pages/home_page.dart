@@ -48,7 +48,7 @@ class _HomePageState extends State<HomePage> {
   final Map<int, Object?> _error = {};
 
   /// 分类页：选中的标签 + 「最新更新」列表。
-  String _tag = '';
+  String _tag = 'fullversion';
   final List<Comic> _categoryItems = <Comic>[];
   int _categoryPage = 0;
   int _categoryTotal = 0;
