@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/mwb_api.dart';
 import '../api/mwb_models.dart';
@@ -150,7 +151,65 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     );
   }
 
-  void _onDownloadPressed() {
+  static const _unlockKey = 'mwb_download_unlocked_v1';
+
+  Future<void> _onDownloadPressed() async {
+    if (_chapters.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    if (prefs.getBool(_unlockKey) == true) {
+      _showDownloadOptions();
+      return;
+    }
+    final controller = TextEditingController();
+    String? error;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSt) => AlertDialog(
+          title: const Text('输入密码', style: TextStyle(fontSize: 16)),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            obscureText: true,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(hintText: '请输入下载密码', errorText: error),
+            onSubmitted: (_) {
+              if (controller.text.trim() == '333') {
+                Navigator.of(ctx).pop(true);
+              } else {
+                setSt(() => error = '密码错误');
+              }
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () {
+                if (controller.text.trim() == '333') {
+                  Navigator.of(ctx).pop(true);
+                } else {
+                  setSt(() => error = '密码错误');
+                }
+              },
+              child: const Text('确定'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+    if (!mounted) return;
+    if (ok != true) return;
+    await prefs.setBool(_unlockKey, true);
+    if (!mounted) return;
+    _showDownloadOptions();
+  }
+
+  void _showDownloadOptions() {
     if (_chapters.isEmpty) return;
     showModalBottomSheet<void>(
       context: context,
