@@ -10,3 +10,9 @@ ios/.symlinks/
 ios/Flutter/ephemeral/
 ios/Flutter/Flutter.framework
 ios/Flutter/Flutter.podspec
+
+# Android
+android/local.properties
+android/.gradle/
+android/app/build/
+android/build/
