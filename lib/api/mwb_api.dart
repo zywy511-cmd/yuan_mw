@@ -30,13 +30,18 @@ class MwbApi {
   static MwbApi instance = MwbApi._();
 
   /// 备选站点，按顺序探测；第一个能返回正常首页的就被选中。
+  ///
+  /// 注意：站点会换主域名，旧域名只做 301 跳转。判活时拒绝 3xx（见 [detectHost]），
+  /// 因为跨域 301 会丢掉 Authorization 头，POST 更是不跟随跳转。
   static const hosts = <String>[
-    'manwabb.cc',
-    'manwadz.cc',
+    'www.manwacs.cc',
+    'manwacs.cc',
     'manwacn.cc',
     'manwayy.cc',
+    'manwabb.cc',
     'manwali.cc',
     'manwaye.cc',
+    'manwadz.cc',
     'manwalu.cc',
     'mwmw.cc',
   ];
@@ -61,9 +66,11 @@ class MwbApi {
       headers: {
         'User-Agent': _ua,
         'Accept': 'application/json',
-        'Referer': 'https://manwabb.cc/',
       },
       responseType: ResponseType.plain,
+      // 不自动跟随跳转：跨域 301 会丢掉 Authorization，POST 也不会被跟随，
+      // 统一在 _request 里识别 3xx 并把域名切到跳转目标后重试。
+      followRedirects: false,
       validateStatus: (_) => true,
     ),
   );
@@ -105,6 +112,9 @@ class MwbApi {
   }
 
   /// 依次探测备用域名，写入 SharedPreferences。
+  ///
+  /// 只接受直接返回 200 的域名：旧域名现在会 301 到新域名，而跨域跳转会丢掉
+  /// Authorization 头、POST 也不会被跟随，所以跳转域名一律视为不可用。
   Future<String> detectHost() async {
     for (final h in hosts) {
       try {
@@ -117,7 +127,9 @@ class MwbApi {
             'rankType': 0,
             'flag': 'true',
           },
+          options: Options(followRedirects: false),
         );
+        if (res.statusCode != 200) continue;
         final body = _decodeBody(res.data);
         if (body != null && mwbInt(body['code']) == 200) {
           if (h != _host) {
@@ -157,6 +169,18 @@ class MwbApi {
     return null;
   }
 
+  /// 3xx 跳转的目标域名；不是跳转或域名没变时返回 null。
+  String? _redirectHost(Response<dynamic> res) {
+    final code = res.statusCode ?? 0;
+    if (code != 301 && code != 302 && code != 307 && code != 308) return null;
+    final loc = res.headers.value('location');
+    if (loc == null || loc.trim().isEmpty) return null;
+    final uri = Uri.tryParse(loc.trim(),);
+    final host = uri?.host ?? '';
+    if (host.isEmpty || host == _host) return null;
+    return host;
+  }
+
   Future<Map<String, dynamic>> _request(
     String path, {
     Map<String, dynamic>? query,
@@ -167,8 +191,11 @@ class MwbApi {
 
     /// 少数接口（如 `/user/captcha`）没有 `code` 信封，需要跳过 code 校验。
     bool requireCode = true,
+
+    /// 已经为跳转重试过一次，不再递归。
+    bool retried = false,
   }) async {
-    final headers = <String, String>{};
+    final headers = <String, String>{'Referer': 'https://$_host/'};
     if (auth && _token.isNotEmpty) {
       headers['Authorization'] = 'Bearer $_token';
     }
@@ -185,6 +212,22 @@ class MwbApi {
           receiveTimeout: timeout,
         ),
       );
+      final movedTo = _redirectHost(res);
+      if (movedTo != null && !retried) {
+        // 站点换域名了：切过去再发一次，避免跨域丢 Authorization / POST 拿不到响应
+        _host = movedTo;
+        unawaited(_saveHost());
+        return await _request(
+          path,
+          query: query,
+          body: body,
+          method: method,
+          auth: auth,
+          timeout: timeout,
+          requireCode: requireCode,
+          retried: true,
+        );
+      }
       if (res.statusCode == 401) {
         _clearAuthMemory();
         throw MwbApiException('登录已过期，请重新登录', code: 401);
@@ -440,6 +483,7 @@ class MwbApi {
       url,
       options: Options(
         responseType: ResponseType.bytes,
+        followRedirects: true,
         headers: {
           'User-Agent': _ua,
           'Referer': 'https://$_host/',
@@ -720,24 +764,34 @@ class MwbApi {
     if (!loggedIn) throw MwbApiException('请先登录漫屋吧账号');
     // 站点只接受表单（application/x-www-form-urlencoded）
     try {
-      final res = await _dio.post<dynamic>(
-        '$_base/user/favorite/$op',
-        data: 'comic_id=${Uri.encodeQueryComponent(comicId)}&category_id=0',
-        options: Options(
-          headers: {
-            'Authorization': 'Bearer $_token',
-            'Content-Type': 'application/x-www-form-urlencoded',
-          },
-        ),
-      );
-      final body = _decodeBody(res.data);
-      final code = mwbInt(body?['code']);
-      if (code != 200) {
-        throw MwbApiException(
-          mwbStr(body?['msg']).trim().isEmpty
-              ? '收藏操作失败（code=$code）'
-              : mwbStr(body?['msg']).trim(),
+      for (var attempt = 0; ; attempt++) {
+        final res = await _dio.post<dynamic>(
+          '$_base/user/favorite/$op',
+          data: 'comic_id=${Uri.encodeQueryComponent(comicId)}&category_id=0',
+          options: Options(
+            headers: {
+              'Referer': 'https://$_host/',
+              'Authorization': 'Bearer $_token',
+              'Content-Type': 'application/x-www-form-urlencoded',
+            },
+          ),
         );
+        final movedTo = _redirectHost(res);
+        if (movedTo != null && attempt == 0) {
+          _host = movedTo;
+          unawaited(_saveHost());
+          continue;
+        }
+        final body = _decodeBody(res.data);
+        final code = mwbInt(body?['code']);
+        if (code != 200) {
+          throw MwbApiException(
+            mwbStr(body?['msg']).trim().isEmpty
+                ? '收藏操作失败（code=$code）'
+                : mwbStr(body?['msg']).trim(),
+          );
+        }
+        return;
       }
     } on DioException catch (e) {
       throw MwbApiException('收藏操作失败：${e.message ?? e.type.name}');
