@@ -54,6 +54,20 @@ class MwbApi {
   static const _imageKey = '0B6666A0-BB59-1381-B746-a0E4C9AC';
 
   static const _prefsHost = 'mwb_host_v1';
+  static const _prefsExtraHosts = 'mwb_hosts_extra_v1';
+  static const _prefsHostsProbe = 'mwb_hosts_probe_ts_v1';
+
+  /// 从站点网页刷新候选域名的间隔：正常使用几天才抓一次首页。
+  static const _discoverInterval = Duration(hours: 72);
+
+  /// 抓页面时排掉的噪音域名（CDN、统计、字体库等）。
+  static const _hostNoise = <String>{
+    'w3.org',
+    'www.w3.org',
+    'cdnjs.cloudflare.com',
+    'google.com',
+    'www.google.com',
+  };
   static const _prefsToken = 'mwb_token_v1';
   static const _prefsUser = 'mwb_user_v1';
   static const _prefsAvatar = 'mwb_avatar_v1';
@@ -76,6 +90,7 @@ class MwbApi {
   );
 
   String _host = hosts.first;
+  bool _discovering = false;
   String _token = '';
   String _userName = '';
   String _nickname = '';
@@ -111,38 +126,148 @@ class MwbApi {
     unawaited(detectHost());
   }
 
-  /// 依次探测备用域名，写入 SharedPreferences。
+  /// 探测并选中可用域名，写进 SharedPreferences。
+  ///
+  /// 顺序：当前域名 → 候选池（内置 + 历史发现）→ 抓站点网页发现新域名后再试一轮。
+  /// 正常情况下第一枪就打中，不会换域名，也不会重排。
   ///
   /// 只接受直接返回 200 的域名：旧域名现在会 301 到新域名，而跨域跳转会丢掉
   /// Authorization 头、POST 也不会被跟随，所以跳转域名一律视为不可用。
   Future<String> detectHost() async {
-    for (final h in hosts) {
-      try {
-        final res = await _dio.get<dynamic>(
-          'https://$h/api/home',
-          queryParameters: {
-            'page': 1,
-            'pageSize': 1,
-            'type': 'comic',
-            'rankType': 0,
-            'flag': 'true',
-          },
-          options: Options(followRedirects: false),
-        );
-        if (res.statusCode != 200) continue;
-        final body = _decodeBody(res.data);
-        if (body != null && mwbInt(body['code']) == 200) {
-          if (h != _host) {
-            _host = h;
-            unawaited(_saveHost());
-          }
-          return h;
-        }
-      } catch (_) {
-        // 换下一个
+    if (await _probe(_host)) {
+      _refreshHostsInBackground();
+      return _host;
+    }
+    for (final h in await _candidates()) {
+      if (h == _host) continue;
+      if (await _probe(h)) {
+        await _useHost(h);
+        return h;
+      }
+    }
+    // 内置 + 历史域名全挂：去站点网页里找「防失联地址」里的新域名
+    await _discover(force: true);
+    for (final h in await _candidates()) {
+      if (await _probe(h)) {
+        await _useHost(h);
+        return h;
       }
     }
     return _host;
+  }
+
+  Future<void> _useHost(String h) async {
+    _host = h;
+    await _saveHost();
+    _refreshHostsInBackground();
+  }
+
+  /// 后台刷新一次候选池（内部按 [_discoverInterval] 节流，正常时几天才抓一次网页）。
+  void _refreshHostsInBackground() {
+    if (_discovering) return;
+    unawaited(_discover());
+  }
+
+  /// 单个域名是否「直连可用」（跳转不算数）。
+  Future<bool> _probe(String h) async {
+    try {
+      final res = await _dio.get<dynamic>(
+        'https://$h/api/home',
+        queryParameters: {
+          'page': 1,
+          'pageSize': 1,
+          'type': 'comic',
+          'rankType': 0,
+          'flag': 'true',
+        },
+        options: Options(followRedirects: false),
+      );
+      if (res.statusCode != 200) return false;
+      final body = _decodeBody(res.data);
+      return body != null && mwbInt(body['code']) == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 候选域名 = 内置列表 + 历史发现并验证过的域名。
+  Future<List<String>> _candidates() async {
+    final out = <String>[...hosts];
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (final h in prefs.getStringList(_prefsExtraHosts) ?? const <String>[]) {
+        final t = h.trim().toLowerCase();
+        if (t.isNotEmpty && !out.contains(t)) out.add(t);
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  /// 从站点网页里发现新域名，写进本地候选池备用。
+  ///
+  /// 站点换域名时一般会在网页上留「防失联地址」（首页 `<ul id="elink">` 区块），
+  /// 所以抓这一块 + 页面上形似的域名，逐个用 `/api/home` 验证，通过的才保存。
+  /// 默认有 [ _discoverInterval ] 节流，[force] 时无视节流（全站挂掉时的抢救）。
+  Future<void> _discover({bool force = false}) async {
+    if (_discovering) return;
+    _discovering = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final last = prefs.getInt(_prefsHostsProbe) ?? 0;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (!force && now - last < _discoverInterval.inMilliseconds) return;
+
+      final bases = <String>{_host, ...hosts, ...await _candidates()};
+      final found = <String>{};
+      for (final base in bases) {
+        try {
+          final res = await _dio.get<dynamic>(
+            'https://$base/',
+            options: Options(followRedirects: true),
+          );
+          final html = res.data is String ? res.data as String : '';
+          if (html.isEmpty) continue;
+          final block =
+              RegExp(r'id="elink"([\s\S]{0,2000}?)</ul>')
+                  .firstMatch(html)
+                  ?.group(1) ??
+              '';
+          for (final m in RegExp(
+            r'https?://([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})',
+          ).allMatches('$block $html')) {
+            final h = m.group(1)!.toLowerCase();
+            if (h == base || _hostNoise.contains(h)) continue;
+            final inBlock = block.toLowerCase().contains(h);
+            // 区块里的链接一定收；页面别处的只收形似域名，免得把 CDN 当线路
+            if (!inBlock && !h.contains('manwa')) continue;
+            found.add(h);
+          }
+          if (found.isNotEmpty) break;
+        } catch (_) {
+          // 换下一个站点页
+        }
+      }
+
+      if (found.isEmpty) return;
+      final known = (await _candidates()).toSet();
+      final fresh = <String>[];
+      for (final h in found.take(6)) {
+        if (known.contains(h) || _host == h) continue;
+        if (await _probe(h)) fresh.add(h);
+      }
+      final list = [...prefs.getStringList(_prefsExtraHosts) ?? const <String>[]];
+      for (final h in fresh) {
+        if (!list.contains(h)) list.add(h);
+      }
+      if (fresh.isNotEmpty) {
+        await prefs.setStringList(_prefsExtraHosts, list.take(12).toList());
+      }
+      await prefs.setInt(_prefsHostsProbe, now);
+    } catch (_) {
+      // 发现失败不影响正常使用
+    } finally {
+      _discovering = false;
+    }
   }
 
   Future<void> _saveHost() async {
