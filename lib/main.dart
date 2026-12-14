@@ -33,7 +33,7 @@ class _CopyMangaAppState extends State<CopyMangaApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: '漫屋',
+      title: '漫屋吧',
       debugShowCheckedModeBanner: false,
       theme: buildCopyTheme(Brightness.light),
       darkTheme: buildCopyTheme(Brightness.dark),
