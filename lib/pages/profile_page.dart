@@ -9,6 +9,7 @@ import '../theme/copy_theme.dart';
 import '../widgets/mwb_image.dart';
 import 'history_page.dart';
 import 'login_page.dart';
+import 'network_page.dart';
 
 /// 我的：账号、离线漫画、站点线路、清理缓存。
 class ProfilePage extends StatefulWidget {
@@ -19,8 +20,6 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
-  bool _busy = false;
-
   @override
   void initState() {
     super.initState();
@@ -42,14 +41,6 @@ class _ProfilePageState extends State<ProfilePage> {
 
   void _toast(String text) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-  }
-
-  Future<void> _detectHost() async {
-    setState(() => _busy = true);
-    final host = await MwbApi.instance.detectHost();
-    if (!mounted) return;
-    setState(() => _busy = false);
-    _toast('当前站点：$host');
   }
 
   Future<void> _clearImageCache() async {
@@ -88,15 +79,14 @@ class _ProfilePageState extends State<ProfilePage> {
           _tile(
             icon: Icons.dns_outlined,
             title: '站点线路',
-            subtitle: MwbApi.instance.host,
-            onTap: _detectHost,
-            trailing: _busy
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : null,
+            subtitle: '${MwbApi.instance.host} · 图源 '
+                '${MwbApi.instance.effectiveImageHost}',
+            onTap: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const NetworkPage()),
+              );
+              if (mounted) setState(() {});
+            },
           ),
           _tile(
             icon: Icons.info_outline,

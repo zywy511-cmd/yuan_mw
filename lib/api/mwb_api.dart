@@ -34,17 +34,30 @@ class MwbApi {
   /// 注意：站点会换主域名，旧域名只做 301 跳转。判活时拒绝 3xx（见 [detectHost]），
   /// 因为跨域 301 会丢掉 Authorization 头，POST 更是不跟随跳转。
   static const hosts = <String>[
-    'www.manwacs.cc',
-    'manwacs.cc',
+    'www.manwacx.cc',
+    'manwacx.cc',
     'manwacn.cc',
     'manwayy.cc',
+    'www.manwacs.cc',
+    'manwacs.cc',
     'manwabb.cc',
     'manwali.cc',
     'manwaye.cc',
-    'manwadz.cc',
-    'manwalu.cc',
-    'mwmw.cc',
   ];
+
+  /// 图片源（图床线路）。取图时通过 `image_source` 参数让服务端返回该线路的地址，
+  /// 也可以直接把任意图源地址重写过去。默认按「线路竞速」自动选最快的。
+  static const imageHosts = <String>[
+    'tu.mwzu.cc',
+    'mwtusi.cc',
+    '38.147.106.154:8088',
+    '38.246.114.12:8067',
+    '52.128.238.250:5367',
+  ];
+
+  /// 历史/失效图源域名：这些域名出现在图片 URL 里时要改写成当前图源。
+  static const _imageHostPattern =
+      r'tu\.mhttu\.cc|mwtuwu\.cc|mwtuyi\.cc|mwtuer\.cc|mwtusan\.cc|mwtusi\.cc|tu\.mwzu\.cc|52\.128\.238\.250:5367|38\.147\.106\.154:8088|38\.246\.114\.12:8067';
 
   static const _ua =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -54,6 +67,9 @@ class MwbApi {
   static const _imageKey = '0B6666A0-BB59-1381-B746-a0E4C9AC';
 
   static const _prefsHost = 'mwb_host_v1';
+  static const _prefsHostManual = 'mwb_host_manual_v1';
+  static const _prefsImageHost = 'mwb_img_host_v1';
+  static const _prefsImageManual = 'mwb_img_manual_v1';
   static const _prefsExtraHosts = 'mwb_hosts_extra_v1';
   static const _prefsHostsProbe = 'mwb_hosts_probe_ts_v1';
 
@@ -90,7 +106,11 @@ class MwbApi {
   );
 
   String _host = hosts.first;
+  String _imgHost = imageHosts.first;
+  String _manualHost = '';
+  String _manualImgHost = '';
   bool _discovering = false;
+  bool _imgRacing = false;
   String _token = '';
   String _userName = '';
   String _nickname = '';
@@ -98,6 +118,15 @@ class MwbApi {
   String _userId = '';
 
   String get host => _host;
+
+  /// 当前图片源域名。
+  String get imageHost => _imgHost;
+
+  /// 手动指定的站点域名；空表示自动。
+  String get manualHost => _manualHost;
+
+  /// 手动指定的图片源；空表示自动竞速。
+  String get manualImageHost => _manualImgHost;
   bool get loggedIn => _token.isNotEmpty;
   String get userName => _nickname.isNotEmpty ? _nickname : _userName;
   String get nickname => _nickname;
@@ -110,10 +139,18 @@ class MwbApi {
   Future<void> restore() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final manual = prefs.getString(_prefsHostManual) ?? '';
+      _manualHost = manual == 'auto' ? '' : manual.trim();
       final saved = prefs.getString(_prefsHost);
       if (saved != null && saved.trim().isNotEmpty) {
         _host = saved.trim();
       }
+      if (_manualHost.isNotEmpty) _host = _manualHost;
+      final imgManual = prefs.getString(_prefsImageManual) ?? '';
+      _manualImgHost = imgManual == 'auto' ? '' : imgManual.trim();
+      final savedImg = prefs.getString(_prefsImageHost) ?? '';
+      if (savedImg.trim().isNotEmpty) _imgHost = savedImg.trim();
+      if (_manualImgHost.isNotEmpty) _imgHost = _manualImgHost;
       _token = prefs.getString(_prefsToken) ?? '';
       _userName = prefs.getString(_prefsUser) ?? '';
       _nickname = prefs.getString('${_prefsUser}_nick') ?? '';
@@ -134,6 +171,13 @@ class MwbApi {
   /// 只接受直接返回 200 的域名：旧域名现在会 301 到新域名，而跨域跳转会丢掉
   /// Authorization 头、POST 也不会被跟随，所以跳转域名一律视为不可用。
   Future<String> detectHost() async {
+    // 手动指定的域名：直接用，挂了也不自动换（交给用户在设置里改）
+    if (_manualHost.isNotEmpty) {
+      _host = _manualHost;
+      return _host;
+    }
+    // 每次启动跑一次图片线路竞速（手动指定图源时不跑）
+    unawaited(_raceImagesOnce());
     if (await _probe(_host)) {
       _refreshHostsInBackground();
       return _host;
@@ -160,6 +204,14 @@ class MwbApi {
     _host = h;
     await _saveHost();
     _refreshHostsInBackground();
+  }
+
+  bool _imgRaced = false;
+
+  Future<void> _raceImagesOnce() async {
+    if (_imgRaced || _manualImgHost.isNotEmpty) return;
+    _imgRaced = true;
+    await raceImageHosts();
   }
 
   /// 后台刷新一次候选池（内部按 [_discoverInterval] 节流，正常时几天才抓一次网页）。
@@ -275,6 +327,167 @@ class MwbApi {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_prefsHost, _host);
     } catch (_) {}
+  }
+
+  // ── 线路设置（站点域名 / 图片源） ───────────────────────────────
+
+  static final RegExp _imgHostRe = RegExp(_imageHostPattern, caseSensitive: false);
+
+  /// 取图时实际生效的图片源。
+  String get effectiveImageHost =>
+      _manualImgHost.isNotEmpty ? _manualImgHost : _imgHost;
+
+  /// 把图片地址的域名换成 [host]；不是已知图源地址就原样返回。
+  String rewriteImageHost(String url, String host) {
+    final value = url.trim();
+    if (value.isEmpty) return '';
+    final v = value.startsWith('//') ? 'https:$value' : value;
+    return v.replaceFirstMapped(
+      RegExp(r'^(https?://)([^/]+)', caseSensitive: false),
+      (m) {
+        final cur = m.group(2)!.toLowerCase();
+        if (!_imgHostRe.hasMatch(cur)) return m.group(0)!;
+        return 'https://$host';
+      },
+    );
+  }
+
+  Future<void> _saveImageHost() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefsImageHost, _imgHost);
+    } catch (_) {}
+  }
+
+  /// 手动指定站点域名；传 null / 'auto' 表示恢复自动。
+  Future<void> setManualHost(String? host) async {
+    final h = (host ?? '').trim();
+    _manualHost = (h.isEmpty || h == 'auto') ? '' : h;
+    if (_manualHost.isNotEmpty) _host = _manualHost;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefsHostManual, _manualHost.isEmpty ? 'auto' : _manualHost);
+    } catch (_) {}
+  }
+
+  /// 手动指定图片源；传 null / 'auto' 表示恢复自动竞速。
+  Future<void> setManualImageHost(String? host) async {
+    final h = (host ?? '').trim();
+    _manualImgHost = (h.isEmpty || h == 'auto') ? '' : h;
+    if (_manualImgHost.isNotEmpty) _imgHost = _manualImgHost;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefsImageManual, _manualImgHost.isEmpty ? 'auto' : _manualImgHost);
+    } catch (_) {}
+  }
+
+  /// 线路竞速：并发拉同一个图片地址（只取前 1KB），耗时最短的线路胜出。
+  ///
+  /// [sampleUrl] 为空时用各线路根地址估算握手延迟。手动指定了图片源就不竞速。
+  Future<String> raceImageHosts({String? sampleUrl}) async {
+    if (_manualImgHost.isNotEmpty) return _manualImgHost;
+    if (_imgRacing) return _imgHost;
+    _imgRacing = true;
+    final results = <String, int>{};
+    try {
+      await Future.wait(
+        imageHosts.map((h) async {
+          final url = sampleUrl == null || sampleUrl.isEmpty
+              ? 'https://$h/'
+              : rewriteImageHost(sampleUrl, h);
+          final token = CancelToken();
+          final sw = Stopwatch()..start();
+          try {
+            await _dio.get<List<int>>(
+              url,
+              cancelToken: token,
+              options: Options(
+                responseType: ResponseType.bytes,
+                followRedirects: true,
+                headers: {
+                  'User-Agent': _ua,
+                  'Referer': 'https://$_host/',
+                  'Range': 'bytes=0-1023',
+                },
+                receiveTimeout: const Duration(seconds: 6),
+                sendTimeout: const Duration(seconds: 6),
+              ),
+            );
+            sw.stop();
+            results[h] = sw.elapsedMilliseconds;
+          } catch (_) {
+            token.cancel();
+          }
+        }),
+      );
+      if (results.isEmpty) return _imgHost;
+      final best = results.entries
+          .reduce((a, b) => a.value <= b.value ? a : b)
+          .key;
+      if (best != _imgHost) {
+        _imgHost = best;
+        await _saveImageHost();
+      }
+      return best;
+    } finally {
+      _imgRacing = false;
+    }
+  }
+
+  /// 各站点域名的延迟（毫秒，null 表示不可用），用于设置页展示。
+  Future<Map<String, int?>> measureHosts() async {
+    final out = <String, int?>{};
+    final list = <String>[...hosts];
+    for (final h in await _candidates()) {
+      if (!list.contains(h)) list.add(h);
+    }
+    await Future.wait(
+      list.map((h) async {
+        final sw = Stopwatch()..start();
+        final ok = await _probe(h);
+        sw.stop();
+        out[h] = ok ? sw.elapsedMilliseconds : null;
+      }),
+    );
+    return out;
+  }
+
+  /// 各图片源的延迟（毫秒，null 表示不可用），用于设置页展示。
+  Future<Map<String, int?>> measureImageHosts({String? sampleUrl}) async {
+    final out = <String, int?>{};
+    await Future.wait(
+      imageHosts.map((h) async {
+        final url = sampleUrl == null || sampleUrl.isEmpty
+            ? 'https://$h/'
+            : rewriteImageHost(sampleUrl, h);
+        final token = CancelToken();
+        final sw = Stopwatch()..start();
+        try {
+          final res = await _dio.get<List<int>>(
+            url,
+            cancelToken: token,
+            options: Options(
+              responseType: ResponseType.bytes,
+              followRedirects: true,
+              headers: {
+                'User-Agent': _ua,
+                'Referer': 'https://$_host/',
+                'Range': 'bytes=0-1023',
+              },
+              receiveTimeout: const Duration(seconds: 6),
+              sendTimeout: const Duration(seconds: 6),
+            ),
+          );
+          sw.stop();
+          final code = res.statusCode ?? 0;
+          out[h] = (code >= 200 && code < 400) ? sw.elapsedMilliseconds : null;
+        } catch (_) {
+          token.cancel();
+          out[h] = null;
+        }
+      }),
+    );
+    return out;
   }
 
   // ── 底层请求 ────────────────────────────────────────────────────
@@ -519,10 +732,14 @@ class MwbApi {
   }
 
   /// 一话的图片地址（[pageSize] 一次最多 100 张）。
+  ///
+  /// 会带上 `image_source` 让服务端直接返回当前图源线路的地址，并把返回里
+  /// 的历史图源域名统一改写到当前图源。
   Future<List<String>> chapterImageUrls(String chapterId) async {
+    final imgSource = 'https://$effectiveImageHost';
     final body = await _request(
       '/comic/image/${Uri.encodeComponent(chapterId)}',
-      query: {'page': 1, 'page_size': 1},
+      query: {'page': 1, 'page_size': 1, 'image_source': imgSource},
     );
     final data = _data(body);
     final pagination = data['pagination'] is Map
@@ -533,7 +750,7 @@ class MwbApi {
     final pageSize = total.clamp(1, 100);
     final first = await _request(
       '/comic/image/${Uri.encodeComponent(chapterId)}',
-      query: {'page': 1, 'page_size': pageSize},
+      query: {'page': 1, 'page_size': pageSize, 'image_source': imgSource},
     );
     final firstData = _data(first);
     final pages = mwbInt(
@@ -548,7 +765,9 @@ class MwbApi {
       for (final e in raw) {
         if (e is Map) {
           final u = mwbStr(e['url']).trim();
-          if (u.isNotEmpty) urls.add(u);
+          if (u.isNotEmpty) {
+            urls.add(rewriteImageHost(u, effectiveImageHost));
+          }
         }
       }
     }
@@ -557,7 +776,11 @@ class MwbApi {
     for (var p = 2; p <= (pages <= 0 ? 1 : pages); p++) {
       final body = await _request(
         '/comic/image/${Uri.encodeComponent(chapterId)}',
-        query: {'page': p, 'page_size': pageSize},
+        query: {
+          'page': p,
+          'page_size': pageSize,
+          'image_source': imgSource,
+        },
       );
       take(_data(body));
     }
@@ -603,7 +826,48 @@ class MwbApi {
   // ── 图片（下载 + 解密） ────────────────────────────────────────
 
   /// 拉一张章节图片，返回已解密的字节。
+  ///
+  /// 按「当前图源 → 其它图源」依次尝试，某条线路挂了自动换下一条；
+  /// 自动模式下会把能用的线路记住，下次直接用。
   Future<Uint8List> imageBytes(String url) async {
+    if (url.trim().isEmpty) throw MwbApiException('图片地址为空');
+    final tried = <String>{};
+    final order = <String>[
+      rewriteImageHost(url, effectiveImageHost),
+      for (final h in imageHosts) rewriteImageHost(url, h),
+      url,
+    ];
+    Object? lastError;
+    var first = true;
+    for (final u in order) {
+      if (u.isEmpty || !tried.add(u)) continue;
+      try {
+        // 首选线路给足 30s；备用线路只等 8s，避免卡在挂掉的线路上
+        final wait = Duration(seconds: first ? 30 : 8);
+        first = false;
+        final raw = await _fetchImageBytes(u, timeout: wait);
+        if (raw.isEmpty) throw MwbApiException('图片为空：$u');
+        if (_manualImgHost.isEmpty) {
+          final authority = Uri.tryParse(u)?.authority ?? '';
+          if (authority.isNotEmpty && authority != _imgHost) {
+            _imgHost = authority;
+            unawaited(_saveImageHost());
+          }
+        }
+        return decryptImage(raw);
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    throw lastError is MwbApiException
+        ? lastError
+        : MwbApiException('图片加载失败：$url');
+  }
+
+  Future<Uint8List> _fetchImageBytes(
+    String url, {
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
     final res = await _dio.get<List<int>>(
       url,
       options: Options(
@@ -614,12 +878,14 @@ class MwbApi {
           'Referer': 'https://$_host/',
           'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
         },
-        receiveTimeout: const Duration(seconds: 30),
+        receiveTimeout: timeout,
       ),
     );
-    final raw = Uint8List.fromList(res.data ?? const <int>[]);
-    if (raw.isEmpty) throw MwbApiException('图片为空：$url');
-    return decryptImage(raw);
+    final code = res.statusCode ?? 0;
+    if (code < 200 || code >= 300) {
+      throw MwbApiException('图片请求失败（HTTP $code）：$url');
+    }
+    return Uint8List.fromList(res.data ?? const <int>[]);
   }
 
   /// 图片解密；已经是正常图片（jpeg/png/gif/webp/bmp）时原样返回。
