@@ -1,13 +1,21 @@
 name: Build IPA
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Runner 机型（排队久就换一个再发一次）'
+        type: choice
+        default: macos-15
+        options:
+          - macos-15
+          - macos-15-intel
+          - macos-14
+          - macos-26
 
 jobs:
   ios-ipa:
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
